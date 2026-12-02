@@ -178,11 +178,18 @@ When a temporary object (a prvalue) is **directly bound** to a const reference, 
   static constexpr int g_val { 42 };
   constexpr const int& ref { g_val }; // constexpr applies to ref; const applies to type
   ```
+- `constexpr` does **not** make the referred object const: through `constexpr int& ref { g_x };` the object can still be modified at runtime (`ref = 7;`).
+- **Binding is not the same as reading:** reading the **value** through a constexpr reference at compile-time also requires the referred object to be usable in constant expressions (`constexpr`, or `const int` with a constant initializer). `constexpr int& ref { g_x };` is valid, but `static_assert(ref == 6);` fails because `g_x` is a plain `int`.
+- A constexpr reference may also bind to a subobject of a static object (e.g. a member of a `constexpr` global).
+- A constexpr const reference to a temporary (`constexpr const int& r { 5 };`) works at namespace scope or as a `static` local, because the temporary then gets static storage duration. As an ordinary local it is an error.
+
+> [!NOTE]
+> `constexpr` variables and constant expressions in general: [Chapter 5](../5_Constants_and_Strings/Readme.md#2--compile-time-programming-and-constexpr). Constexpr pointers: [Section 12.5](#constexpr-pointers).
 
 ### 📁 Code Examples for Section 12.3
 - [`12_3_Lvalue_references_to_const/1_const_lvalue reference_with_different_type.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/12_References_and_Pointers/12_3_Lvalue_references_to_const/1_const_lvalue%20reference_with_different_type.cpp): Demonstrates binding a const lvalue reference to a value of a different type via an implicit temporary object.
 - [`12_3_Lvalue_references_to_const/2_Const_reference_extend_lifetime_of_temporary_object.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/12_References_and_Pointers/12_3_Lvalue_references_to_const/2_Const_reference_extend_lifetime_of_temporary_object.cpp): Demonstrates how binding a const lvalue reference directly to a temporary extends its lifetime.
-- [`12_3_Lvalue_references_to_const/3_constexpr_lvalue_references.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/12_References_and_Pointers/12_3_Lvalue_references_to_const/3_constexpr_lvalue_references.cpp): Demonstrates constexpr references requiring referents with static storage duration.
+- [`12_3_Lvalue_references_to_const/3_constexpr_lvalue_references.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/12_References_and_Pointers/12_3_Lvalue_references_to_const/3_constexpr_lvalue_references.cpp): Demonstrates constexpr references requiring referents with static storage duration, modifying through a non-const constexpr reference, reading vs binding, and constexpr references to temporaries (namespace scope / static local vs ordinary local).
 
 ---
 
@@ -248,6 +255,30 @@ int* const p3 { &val };        // Pointer cannot be reseated; value can be modif
 // 4. Const pointer to const:
 const int* const p4 { &val };  // Neither pointer nor value can change
 ```
+### Constexpr Pointers
+- `constexpr` applies to the **pointer itself** (top-level), never to the pointee. Write `const` as usual to make the pointee const.
+
+```cpp
+int g{};
+const int gc{ 100 };
+constexpr int* p{ &g };           // p has type int* const: cannot be reseated, *p can be modified
+constexpr const int* q{ &gc };    // q has type const int* const
+static_assert(std::is_same_v<decltype(p), int* const>);
+```
+
+- The address must be a constant expression: the address of an object with **static storage duration** (global, static local, static member, string literal), the address of a function, or `nullptr`. The address of a local (stack) variable is only known at runtime: `constexpr int* p { &local };` is an error (*"'& local' is not a constant expression"*).
+- Dereferencing a constexpr pointer at compile-time requires the **pointee** to be usable in constant expressions (`constexpr`, or `const int` with a constant initializer). `static_assert(*p == 5);` fails if `*p` is a plain `int` global.
+
+| Operation in a constant expression | Allowed? |
+|---|---|
+| Arithmetic inside an array, and forming one-past-the-end | ✅ |
+| Dereferencing one-past-the-end | ❌ |
+| Comparing addresses of unrelated objects with `<` / `>` | ❌ (`==` / `!=` are fine) |
+| Forming a pointer further past the end | ❌ by the standard, but GCC 11 and 14 do not diagnose it |
+| Calling through a `constexpr` function pointer to a `constexpr` function | ✅ `constexpr int (*fp)(int){ &square }; static_assert(fp(4) == 16);` |
+
+> [!TIP]
+> Inside a constexpr function evaluated at compile-time, ordinary pointers to its **local** variables are fine: they live entirely inside the evaluation.
 
 ### Null Pointers and `nullptr`
 - A **null pointer** points to no valid address.
@@ -273,6 +304,7 @@ void resetPtr(int*& ptr)
 - [`12_5_Pointers/4_nullify_ptr_using_ref.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/12_References_and_Pointers/12_5_Pointers/4_nullify_ptr_using_ref.cpp): Demonstrates passing a pointer by reference (`Type*&`) to nullify the caller's pointer variable.
 - [`12_5_Pointers/5_NULL_0_nullptr.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/12_References_and_Pointers/12_5_Pointers/5_NULL_0_nullptr.cpp): Demonstrates legacy `0` and `NULL` vs modern C++11 `nullptr`.
 - [`12_5_Pointers/6_NULL_0_nullptr.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/12_References_and_Pointers/12_5_Pointers/6_NULL_0_nullptr.cpp): Demonstrates overload resolution pitfalls of `0` and `NULL` matching integer overloads instead of pointer overloads, solved by `nullptr`.
+- [`12_5_Pointers/7_constexpr_pointers.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/12_References_and_Pointers/12_5_Pointers/7_constexpr_pointers.cpp): Constexpr pointers: `decltype` proves `constexpr` makes the pointer (not the pointee) const; allowed addresses (globals, static locals, string literals, functions, `nullptr`) vs locals; dereferencing rules; pointer arithmetic and comparison limits.
 
 ---
 
@@ -390,7 +422,7 @@ When deducing types with `auto`, the compiler strips certain qualifiers:
 - [`12_8_Type_deduction_with_pointers_references_and_const/4_drops_references_to_const_reapply.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/12_References_and_Pointers/12_8_Type_deduction_with_pointers_references_and_const/4_drops_references_to_const_reapply.cpp): Demonstrates reapplying `const auto&` to bind by const reference without copying.
 - [`12_8_Type_deduction_with_pointers_references_and_const/4_type_deduction_drops_references_to_const.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/12_References_and_Pointers/12_8_Type_deduction_with_pointers_references_and_const/4_type_deduction_drops_references_to_const.cpp): Demonstrates that dropping reference-to-const converts low-level const to top-level const, which is then dropped.
 - [`12_8_Type_deduction_with_pointers_references_and_const/5_low-level_const_not_dropped.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/12_References_and_Pointers/12_8_Type_deduction_with_pointers_references_and_const/5_low-level_const_not_dropped.cpp): Demonstrates that low-level const on pointers is NOT dropped during type deduction.
-- [`12_8_Type_deduction_with_pointers_references_and_const/5_type_deduction_for_constexpr_references.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/12_References_and_Pointers/12_8_Type_deduction_with_pointers_references_and_const/5_type_deduction_for_constexpr_references.cpp): Demonstrates type deduction for constexpr references and functions in C++20.
+- [`12_8_Type_deduction_with_pointers_references_and_const/5_type_deduction_for_constexpr_references.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/12_References_and_Pointers/12_8_Type_deduction_with_pointers_references_and_const/5_type_deduction_for_constexpr_references.cpp): `auto`, `auto&`, `constexpr auto` and `constexpr const auto&` deduced from a constexpr function returning `const std::string_view&`, with each type proven by `static_assert(std::is_same_v<...>)`.
 - [`12_8_Type_deduction_with_pointers_references_and_const/6_type_deduction_and_pointers.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/12_References_and_Pointers/12_8_Type_deduction_with_pointers_references_and_const/6_type_deduction_and_pointers.cpp): Demonstrates `auto` vs `auto*` deduction with pointers.
 - [`12_8_Type_deduction_with_pointers_references_and_const/7_type_deduction_and_const_pointers.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/12_References_and_Pointers/12_8_Type_deduction_with_pointers_references_and_const/7_type_deduction_and_const_pointers.cpp): Demonstrates `const auto*` (pointer to const) vs `auto* const` (const pointer).
 - [`12_8_Type_deduction_with_pointers_references_and_const/8_type_deduction_and_const_pointers.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/12_References_and_Pointers/12_8_Type_deduction_with_pointers_references_and_const/8_type_deduction_and_const_pointers.cpp): More nuances of const pointer deduction and syntax rules.

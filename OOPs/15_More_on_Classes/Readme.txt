@@ -133,6 +133,16 @@
     Constexpr destructors (since C++20)
     -- In C++20, destructors can be declared constexpr. This enables objects of classes with non-trivial user-declared destructors to be constructed and destroyed in constant expressions (compile-time evaluation).
     -- If a class object is created in a constexpr context, its destructor must also be constexpr and all member/base destructors must be constexpr.
+    -- A compiler-generated (or "= default") destructor is constexpr automatically when every member and base destructor is
+       constexpr. Only user-written destructors need the keyword.
+    -- This is RAII at compile-time: a class can allocate with new in its constexpr constructor and delete[] in its constexpr
+       destructor, and the memory is freed before the evaluation ends (transient allocation, F_Constexpr_functions Section 8).
+       std::vector, std::string (C++20) and std::unique_ptr (C++23) work inside constexpr functions for exactly this reason.
+    -- A class with a VIRTUAL base class cannot have a constexpr destructor (GCC 14: "has virtual base classes";
+       g++ 11 misses this error).
+    -- C++23 allows DECLARING a constexpr destructor even if a member's destructor is not constexpr, but constant evaluation
+       of such an object still fails (g++ 11 rejects the declaration itself).
+    -- (Literal-type rules for classes: Chapter 14, Section 15.)
 
 5. Class templates with member functions
     Type template parameters in member functions
@@ -182,6 +192,17 @@
             -- Make your static members inline or constexpr so they can be initialized inside the class definition.
             -- Only static members may use type deduction (auto and CTAD)
             -- Non-static members may not use auto or CTAD.
+            -- static const works in-class only for INTEGRAL and ENUM types. Any other literal type (double, arrays,
+               std::string_view, constexpr classes) needs static constexpr:
+                   static const double d{ 1.5 };       // ERROR: 'constexpr' needed for in-class initialization
+                   static constexpr double d{ 1.5 };   // OK
+            -- Before C++17, a static constexpr member that was ODR-USED (its address taken, or bound to a reference, e.g.
+               passed to std::max(const T&, const T&)) also needed an out-of-class definition in one .cpp file:
+                   constexpr int Limits::max;          // without it: "undefined reference to `Limits::max'" (C++14)
+               Since C++17 static constexpr members are implicitly inline, so that definition is redundant and deprecated
+               (-Wdeprecated: "redundant redeclaration of 'constexpr' static data member").
+            -- A static constexpr member of the class's own type is not possible inside the class (incomplete type): see
+               Chapter 14, Section 15 for the inline constexpr workaround.
 
         The Static Initialization Order Fiasco
             -- In C++, static variables within a single translation unit are initialized in order of definition.
@@ -193,6 +214,11 @@
                    static Something s_instance{}; // C++11 guarantees thread-safe initialization on first call
                    return s_instance;
                } 
+            -- C++20 alternative when the value CAN be computed at compile-time: static constinit (or static constexpr if it
+               never changes). The member is then initialized before any dynamic initialization runs, so other files can
+               safely read it during startup:
+                   static constinit inline int s_requests{ 0 };   // compile-time init, still mutable
+               (constinit in detail: F_Constexpr_functions, Section 3.)
 
 7.  Static member functions
         -- Just as static member variables belong to the class rather than to objects of the class, static member functions also belong to the class rather than to any object.

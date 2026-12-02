@@ -69,7 +69,7 @@ Compile-time programming enables computations to be evaluated by the compiler du
 Benefits:
 - **Performance**: Faster runtime execution and smaller binary sizes by pre-computing values.
 - **Predictability**: The compiler enforces compile-time requirements and generates compile errors if evaluation fails.
-- **Safety**: Undefined behavior and arithmetic errors can be caught at compile-time.
+- **Safety**: Core-language undefined behavior (signed overflow, division by zero, out-of-bounds access, reading an uninitialized variable) that happens during compile-time evaluation is a **compile error** instead of silent runtime UB (see [Compile-Time UB Detection](#compile-time-ub-detection)).
 - **Quality**: Logic bugs are caught early in the development cycle before deployment.
 
 ### Core Features in C++
@@ -82,16 +82,16 @@ Compile-time evaluation in C++ relies on several foundational pillars:
 
 ### Constant Expressions
 A **constant expression** is an expression that can be fully evaluated at compile-time:
-- It must consist only of literals, `constexpr` objects, operators whose operands are constant expressions, and `constexpr` function calls with constant arguments.
+- It must consist only of literals, `constexpr` objects, `const` integral/enum variables with constant initializers, operators whose operands are constant expressions, and `constexpr` function calls with constant arguments.
 - A **non-constant expression** involves runtime variables, system calls, or non-constexpr function calls.
 
 ### Const vs Constexpr Variables
 | Feature | `const` Variable | `constexpr` Variable |
 |---|---|---|
 | **Mutability** | Value cannot change after initialization | Value cannot change after initialization |
-| **Evaluation Time** | Can be runtime **or** compile-time | **Must be compile-time** |
+| **Evaluation Time** | Can be runtime **or** compile-time | **Must be compile-time** (initializer must be a constant expression) |
 | **Guaranteed Constant?** | No guarantee of compile-time value | Guaranteed to evaluate at compile-time |
-| **Usable in Constant Expressions?** | Only if initialized with constant expression (integral types) | **Always** usable in constant expressions |
+| **Usable in Constant Expressions?** | Only if of **integral or enumeration** type **and** initialized with a constant expression | **Always** usable in constant expressions |
 
 ```cpp
 int userInput{};
@@ -104,6 +104,40 @@ constexpr int x{ 5 };         // Compile-time constant: value known to compiler
 
 > [!IMPORTANT]
 > `const` does NOT mean compile-time! It simply means read-only. `constexpr` enforces that the value is known and computed during compilation.
+
+#### Rules for `constexpr` Variables
+- **Must be initialized**: `constexpr int x;` is an error.
+- The type must be a **literal type** (fundamental types, pointers, references, most aggregates, classes with a `constexpr` constructor). Literal types are covered in [Chapter 14, Section 15](../14_Introduction_to_classes/Readme.md#15-constexpr-aggregates-and-classes).
+- `constexpr` is **not part of the type**: `decltype(x)` is `const int`, and `auto` drops it (`constexpr int x{5}; auto y{x};` makes `y` an `int`). See [Chapter 10](../10_TypeConversion_TypeAliases_TypeDeduction/Readme.md).
+- `constexpr` applies to the **object being declared** (top-level). For pointers and references this matters: `constexpr const int* p` makes the **pointer** constexpr. See [Chapter 12](../12_References_and_Pointers/Readme.md).
+
+```cpp
+static_assert(std::is_same_v<decltype(x), const int>);  // constexpr is not part of the type
+```
+
+### Which Const Variables Are Usable in Constant Expressions?
+
+| Declaration | Usable in constant expressions? |
+|---|---|
+| `constexpr int n{ 5 };` / `constexpr double d{ 2.5 };` | ✅ Always |
+| `const int n{ 5 };` / `const Color c{ blue };` (integral or enum, constant initializer) | ✅ Yes |
+| `const int n{ readValue() };` (runtime initializer) | ❌ No: runtime constant |
+| `const double d{ 2.5 };` / `const std::string_view sv{ "hi" };` (any other type) | ❌ No, even with a literal initializer |
+
+- **Why only integral/enum:** this rule predates `constexpr` (C++98 needed `const int` for array sizes). `constexpr` was added in C++11 to give every literal type the same ability.
+
+```cpp
+const int ci{ 5 };
+const double cd{ 2.5 };
+static_assert(ci == 5);      // OK
+// static_assert(cd == 2.5); // ERROR: the value of 'cd' is not usable in a constant expression
+```
+
+> [!CAUTION]
+> GCC accepts `int arr[n];` with a runtime `n` as a non-standard extension (variable length array). That does **not** mean `n` is a constant expression. Compile with `-pedantic-errors` to see the standard behavior, and use `static_assert` to test whether something really is a constant expression.
+
+> [!TIP]
+> Use `constexpr` (not `const`) whenever you need a compile-time constant, even for `int`. It states the intent and gives an error if the initializer is not a constant expression.
 
 ### Function Parameters
 - Function parameters are initialized at runtime when a function is invoked.
@@ -123,39 +157,75 @@ A **constexpr function** is a function that is capable of being evaluated at com
 - Evaluates at runtime when called with runtime arguments or in non-constant contexts.
 
 ```cpp
-constexpr int cmax(int x, int y) {
+int max(int x, int y);             // runtime-only
+constexpr int cmax(int x, int y) { // compile-time capable
     return (x > y) ? x : y;
 }
 
 int main() {
-    int m1{ cmax(5, 6) };           // Evaluates at runtime (context does not require constant)
-    const int m2{ cmax(5, 6) };     // Evaluates at runtime
-    constexpr int m3{ cmax(5, 6) }; // Evaluates at compile-time! (Context requires constant)
+    int m1{ max(5, 6) };            // Runtime
+    const int m2{ max(5, 6) };      // Runtime: max is not constexpr, so m2 is a runtime constant
+    // constexpr int m3{ max(5, 6) }; // COMPILE ERROR: max() is not constexpr
+
+    int m4{ cmax(5, 6) };           // Runtime OR compile-time: compiler's choice (not required)
+    const int m5{ cmax(5, 6) };     // Compile-time: a const INTEGRAL variable's initializer must be tried
+                                    // at compile-time, so m5 is usable in constant expressions
+    static_assert(m5 == 6);         // OK: proves it
+    constexpr int m6{ cmax(5, 6) }; // Compile-time (required)
 
     int a = 5, b = 6;
-    int m4{ cmax(a, b) };           // Evaluates at runtime (arguments are runtime variables)
-    // constexpr int m5{ cmax(a, b) }; // COMPILE ERROR: a and b are not constant expressions!
+    int m7{ cmax(a, b) };           // Evaluates at runtime (arguments are runtime variables)
+    // constexpr int m8{ cmax(a, b) }; // COMPILE ERROR: a and b are not constant expressions!
 }
 ```
+
+> [!NOTE]
+> Full coverage of constexpr functions, `consteval`, and `constinit`: [F_Constexpr_functions](../F_Constexpr_functions/Readme.md).
 
 ### Constant Expression Rules
 
 #### Allowed in Constant Expressions
 - Literals (e.g. `5`, `1.2`, `'c'`)
 - Built-in operators applied to constant expressions
-- `sizeof(...)` and `alignof(...)`
+- `sizeof(...)`, `alignof(...)`, and `noexcept(...)`
 - `constexpr` variables
 - `constexpr` function calls (provided all arguments are constant expressions)
-- `const` integral variables with constant initializers (legacy C++ rule)
+- `const` integral/enum variables with constant initializers (rule kept from C++98)
+- `new` / `delete` inside a constant evaluation, **if** every allocation is freed before that evaluation ends (**transient allocation**, C++20)
+- A `throw`-expression that is **not evaluated** (e.g. in the branch of `?:` or `if` that is not taken)
+- `typeid` expressions (on polymorphic objects since C++20). Comparing them needs `std::type_info::operator==`, which is `constexpr` only since C++23.
 
 #### Not Allowed in Constant Expressions
 - Non-const variables
-- `const` non-integral variables (e.g. `const double d = 3.14;` prior to `constexpr`)
+- `const` non-integral variables (e.g. `const double d = 3.14;`). Use `constexpr` instead.
 - Calls to non-constexpr functions
-- Function parameters (even within constexpr functions)
+- Function parameters, where a constant expression is **required** inside the function body (`static_assert(param)`, a template argument, a `constexpr` local initializer). Inside a constexpr function that is being evaluated at compile-time, parameters may still be passed on to other constexpr functions.
 - Hardware stream I/O (`std::cin`, `std::cout`)
-- Dynamic allocations without compile-time deallocation (`new`, `delete`)
-- `throw`, `typeid`
+- Dynamic allocations still allocated when the evaluation ends (**non-transient** `new` without `delete`)
+- **Evaluating** a `throw`-expression (until C++26)
+- Any undefined behavior (overflow, division by zero, out-of-bounds, dangling access, ...)
+- Reading an uninitialized variable
+- `reinterpret_cast`, and converting a pointer to an integer
+- Reading a `volatile` object, or a `mutable` member of a `constexpr` object
+- Modifying an object whose lifetime did not begin inside the same constant evaluation (e.g. a global variable)
+
+### Compile-Time UB Detection
+- At runtime, UB may crash, print garbage, or appear to work.
+- During compile-time evaluation, an expression containing core-language UB is **not a constant expression**, so the compiler must reject it:
+
+```cpp
+constexpr int a{ INT_MAX + 1 };          // ERROR: overflow in constant expression
+constexpr int b{ divide(1, 0) };         // ERROR: division by zero
+constexpr int c{ elementAt(3) };         // ERROR: array subscript out of bounds
+constexpr int d{ readUninitialized() };  // ERROR: value not usable in a constant expression
+constexpr int e{ 1 << 40 };              // ERROR: shift count >= width of type
+```
+
+> [!TIP]
+> `static_assert(f(args) == expected);` tests `f` **and** proves that call has no undefined behavior.
+
+> [!WARNING]
+> Only the compile-time call is checked. The same function called at runtime with bad arguments is still silent UB. Also, only **core-language** UB is guaranteed to be caught: breaking a standard library precondition (e.g. `std::vector::operator[]` out of range) is not required to be diagnosed.
 
 ### Evaluation Timing
 Constant expressions are *capable* of compile-time evaluation. The compiler is required to evaluate them at compile-time only when the surrounding context demands it:
@@ -164,17 +234,91 @@ Constant expressions are *capable* of compile-time evaluation. The compiler is r
 3. **Possibly (As-if rule)**: Optimized by the compiler if values are deducible at compile-time.
 4. **Never**: Expression contains runtime variables or non-constexpr operations.
 
+#### Where Compile-Time Evaluation Is Required ("Manifestly Constant-Evaluated")
+| Group | Contexts |
+|---|---|
+| **Required** | Initializer of a `constexpr` variable; `static_assert` condition; array bound, template argument, `case` label, enumerator value, bit-field width, `alignas`; `noexcept(expr)` specifier, `explicit(bool)`, `if constexpr` condition; calls to `consteval` functions |
+| **Must try first** | Initializer of a `const` integral/enum variable (so it can be usable in constant expressions); initializer of a variable with **static or thread storage duration** (global, static local, static member): if it is a constant expression, the variable gets **constant initialization** (no runtime initialization code, no initialization-order problem) |
+| **Optional optimization** | Everywhere else, e.g. `int x{ cmax(5, 6) };` as a non-const local |
+
+`std::is_constant_evaluated()` (C++20) returns `true` exactly in the first two groups:
+
+```cpp
+constexpr int f() { return std::is_constant_evaluated() ? 1 : 0; }
+
+int a{ f() };            // 0: optional
+const int b{ f() };      // 1: const integral
+constexpr int c{ f() };  // 1: required
+static int d{ f() };     // 1: static storage, constant initialization
+const double e{ f() };   // 0: const double is never usable in constant expressions
+```
+
+### Constexpr Local vs Static Constexpr Local
+- A `constexpr` local variable is still an **automatic** (stack) object: created on every call, destroyed on return.
+  - Its **value** is usually folded into the code, but taking its address or indexing it with a runtime value needs a real object, so a large table may be rebuilt on every call.
+  - Returning a pointer/reference to it gives a **dangling pointer**.
+- A **`static constexpr`** local exists once for the whole program and is initialized at compile-time (no runtime cost, no initialization guard). It is safe to return a pointer/reference to it.
+
+```cpp
+const int* lookup(int i) {
+    static constexpr int table[5]{ 0, 1, 4, 9, 16 };
+    return &table[i];          // OK: table lives for the whole program
+}
+```
+
+> [!TIP]
+> Prefer `static constexpr` for lookup tables inside functions. Inside a `constexpr` function, a `static constexpr` local is allowed only since C++23.
+
+### Global Constants in Headers: Linkage and `inline constexpr` (C++17)
+- A `const` or `constexpr` variable at namespace scope has **internal linkage**.
+- Defined in a header, every `.cpp` that includes it gets its **own copy**: legal (no ODR violation, no linker error), but storage is duplicated and `&g_x` differs between `.cpp` files.
+- C++17 **`inline constexpr`** makes it an inline variable: **one** object shared by all `.cpp` files.
+
+```cpp
+// constants.h
+constexpr int g_internal{ 42 };       // one copy per .cpp file
+inline constexpr int g_inline{ 42 };  // one copy for the whole program (C++17)
+```
+
+> [!TIP]
+> Since C++17, define global constants in headers as `inline constexpr`, inside a namespace. Related: `static constexpr` data members are implicitly inline since C++17 ([Chapter 15](../15_More_on_Classes/Readme.md)).
+
+### `const` vs `constexpr` vs `consteval` vs `constinit` (Quick Map)
+| Keyword | Applies to | Meaning |
+|---|---|---|
+| **`const`** | Variables | Read-only; the value may be known at runtime only |
+| **`constexpr`** | Variables | Compile-time constant, implicitly `const` |
+| **`constexpr`** | Functions | **Can** be evaluated at compile-time |
+| **`consteval`** (C++20) | Functions | **Must** be evaluated at compile-time |
+| **`constinit`** (C++20) | Static/thread-local variables | **Must** be initialized at compile-time, but stays **mutable** |
+
+> [!NOTE]
+> `consteval` and `constinit` in depth: [F_Constexpr_functions](../F_Constexpr_functions/Readme.md).
+
 ### Best Practices for Constexpr
 - Use `constexpr` whenever a variable has a value known at compile-time.
 - Use `const` for variables whose values cannot change after initialization, but whose values are only known at runtime.
 - Remember that `constexpr` works for non-integral types as well (e.g. `constexpr double gravity{ 9.8 };`).
-- Prefer `constexpr` functions over macros for compile-time calculations.
+- Prefer `constexpr` variables and functions over `#define` macros: they have a type, obey scope and namespaces, are visible to the debugger, and give real compile errors.
 - Use non-type template parameters when an argument must be a compile-time constant.
+- Use `inline constexpr` for global constants in headers (C++17).
+- Use `static constexpr` for lookup tables inside functions.
+
+### Key Insights
+- `const` ≠ compile-time guarantee.
+- `constexpr` enforces compile-time usability.
+- Compile-time evaluation requires values that are always known at compile-time; compiler errors occur if the requirements are not met.
+- A compile-time call cannot hide undefined behavior.
 
 ### 📁 Code Examples for Section 2
 - [`5_6_constexpr_const-1.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/5_Constants_and_Strings/5_6_constexpr_const-1.cpp): Demonstrates the differences between `const` runtime variables and `constexpr` compile-time constants.
-- [`5_6_constexpr_const-2.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/5_Constants_and_Strings/5_6_constexpr_const-2.cpp): Demonstrates constexpr functions and using non-type template parameters for compile-time arguments.
-- [`5_6_constexpr_const-3.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/5_Constants_and_Strings/5_6_constexpr_const-3.cpp): Demonstrates evaluation timing and compile-time vs runtime execution contexts.
+- [`5_6_constexpr_const-2.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/5_Constants_and_Strings/5_6_constexpr_const-2.cpp): Demonstrates a constexpr function whose result initializes a `constexpr` variable, so the whole calculation happens at compile-time.
+- [`5_6_constexpr_const-3.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/5_Constants_and_Strings/5_6_constexpr_const-3.cpp): Demonstrates evaluation timing: a non-constexpr function vs a constexpr function used to initialize plain, `const`, and `constexpr` variables, with `static_assert` proving `const int m5{ cmax(5, 6) }` is compile-time.
+- [`5_6_constexpr_const-4.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/5_Constants_and_Strings/5_6_constexpr_const-4.cpp): Which constants are usable in constant expressions: `constexpr`, `const int`/`const enum` with constant initializers (yes) vs `const double` and runtime `const` (no); `constexpr` must be initialized and is not part of the type.
+- [`5_6_constexpr_const-5.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/5_Constants_and_Strings/5_6_constexpr_const-5.cpp): `std::is_constant_evaluated()` prints which initializations are compile-time: non-const local (0), `const int` (1), `constexpr` (1), static local (1), global (1), `const double` (0).
+- [`5_6_constexpr_const-6.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/5_Constants_and_Strings/5_6_constexpr_const-6.cpp): Compile-time UB detection: overflow, division by zero, out-of-bounds, uninitialized read, and oversized shift become compile errors in constant evaluation.
+- [`5_6_constexpr_const-7.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/5_Constants_and_Strings/5_6_constexpr_const-7.cpp): `constexpr` local vs `static constexpr` local: returning the address of a `constexpr` local dangles, a `static constexpr` lookup table is safe and built once.
+- [`5_6_constexpr_linkage_inline_constexpr/`](file:///home/prashanth/Learnings/learncpp/OOPs/5_Constants_and_Strings/5_6_constexpr_linkage_inline_constexpr/main.cpp) ([`constants.h`](file:///home/prashanth/Learnings/learncpp/OOPs/5_Constants_and_Strings/5_6_constexpr_linkage_inline_constexpr/constants.h), [`other.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/5_Constants_and_Strings/5_6_constexpr_linkage_inline_constexpr/other.cpp), [`main.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/5_Constants_and_Strings/5_6_constexpr_linkage_inline_constexpr/main.cpp)): Two translation units prove a header `constexpr` global has a separate copy per file while `inline constexpr` is one shared object. Build both files together.
 
 ---
 
@@ -245,8 +389,20 @@ auto s2 = "hello"s; // std::string
 
 ### Constexpr Strings
 - In C++17 and earlier, `constexpr std::string` variables were not supported.
-- In **C++20**, `std::string` gained support for **transient dynamic allocations** within `constexpr` functions (memory allocated must be freed before compile-time evaluation finishes).
-- However, non-empty `std::string` objects still cannot be persisted as `constexpr` variables across translation units. For compile-time string constants, always use **`std::string_view`**.
+- In **C++20**, `std::string` gained support for **transient dynamic allocations** within `constexpr` functions (memory allocated must be freed before compile-time evaluation finishes). This needs library support, e.g. GCC 12+ with libstdc++; g++ 11 rejects it.
+
+> [!WARNING]
+> A `constexpr std::string` **variable** is still not portable: the string must not own heap memory when compile-time evaluation ends (non-transient allocation is not allowed).
+> ```cpp
+> constexpr std::string empty{};       // OK: no allocation
+> constexpr std::string s{ "hello" };  // may compile on some implementations (short text can fit in the
+>                                      // small-string buffer), fails on others: not portable
+>                                      // (g++-14/libstdc++ accepts "hello", rejects a 52-char string)
+> constexpr std::string longText{ "...text longer than the small-string buffer..." }; // ERROR: needs heap memory
+> ```
+
+- Typical C++20 use: build or process a `std::string` **inside** a `constexpr` function and return a size, a `char`, or a `std::array`; do not keep the `std::string` itself.
+- For compile-time string constants, always use **`std::string_view`**.
 
 ### Best Practices for `std::string`
 - Prefer `std::string` over C-style strings for owning, mutating, or storing text data.

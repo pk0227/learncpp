@@ -97,6 +97,12 @@ std::array<int, 5> d;                  // Default-initialized -> elements are un
 - `std::array` fully supports `constexpr`, allowing compile-time initialization, constant evaluation, and superior compiler optimizations.
 - `constexpr` support is a key advantage of `std::array` over `std::vector`.
 
+| Standard | What became `constexpr` for `std::array` |
+|---|---|
+| **C++11** | Creating a `constexpr std::array`, `size()`, `const` `operator[]` |
+| **C++17** | Non-const members (`operator[]`, `at()`, `begin()`, ...): an array can be filled inside a `constexpr` function and returned |
+| **C++20** | `fill()`, `swap()`, and most of `<algorithm>`/`<numeric>` (`std::sort`, `std::accumulate`, ...): a table can be sorted at compile-time |
+
 ```cpp
 const std::array<int, 5> a{ 2, 3, 5, 7, 11 };      // Read-only array
 constexpr std::array<int, 5> b{ 2, 3, 5, 7, 11 };  // Compile-time constant array
@@ -125,6 +131,7 @@ constexpr auto a1 = std::to_array<int, 5>({ 9, 7, 5 }); // Type and size specifi
 constexpr auto a2 = std::to_array<int>({ 9, 7, 5 });    // Type specified, size deduced (size 3)
 constexpr auto a3 = std::to_array({ 9, 7, 5 });         // Type and size deduced
 constexpr auto s  = std::to_array<short>({ 9, 7, 5 });  // Deduces size 3 of type short
+// Useful because there is no literal suffix for short: std::array{ 9, 7, 5 } would deduce int
 ```
 
 - `std::to_array` creates a temporary array and copies/moves into it, so it is slightly less direct than direct `std::array` construction.
@@ -139,6 +146,7 @@ constexpr auto s  = std::to_array<short>({ 9, 7, 5 });  // Deduces size 3 of typ
 
 ### 📁 Code Examples for Section 1
 - [`17_6_Introduction_to_std_array_and_indexing/1_std_array_definition_and_ctad.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/17_Fixed-size_arrays_std_array_n_C-style_arrays/17_6_Introduction_to_std_array_and_indexing/1_std_array_definition_and_ctad.cpp): Demonstrates `std::array` definition, aggregate value initialization, C++17 CTAD, and C++20 `std::to_array`.
+- [`17_6_Introduction_to_std_array_and_indexing/4_constexpr_std_array_compile_time.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/17_Fixed-size_arrays_std_array_n_C-style_arrays/17_6_Introduction_to_std_array_and_indexing/4_constexpr_std_array_compile_time.cpp): `std::array` filled in a `constexpr` function (C++17), sorted and summed at compile-time with `std::sort`/`std::accumulate` (C++20), `std::get` bounds errors, why `to_array<short>` exists, and the P2280 reference-parameter case (GCC 14).
 
 ---
 
@@ -195,7 +203,7 @@ std::ssize(arr);   // signed integral type (5)
       // constexpr int n{ std::size(arr) }; // Error pre-C++23!
   }
   ```
-- This defect is addressed in C++23 (P2280).
+- This defect is addressed in C++23 (P2280). Verified: GCC 14 accepts it in **all** language modes (applied as a defect fix); g++ 11 rejects it. It only works for `std::array`, whose size comes from its **type**; a `std::vector` reference parameter's size is still not a constant expression ([Chapter 16](../16_Dynamic_arrays_std_vector/Readme.md)).
 - **Workaround**: Use a function template with the array length as an NTTP parameter:
   ```cpp
   template <auto N>

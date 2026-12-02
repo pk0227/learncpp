@@ -11,7 +11,7 @@ OOP brings a number of other useful concepts to the table:
 ## Table of Contents
 1. [Introduction to Classes](#1-introduction-to-classes)
 2. [Member Functions](#2-member-functions)
-3. [Const Class Objects and Const Member Functions](#3-const-class-objects-and-const-member-functions)
+3. [Const Class Objects, Const Member Variables, and Const Member Functions](#3-const-class-objects-const-member-variables-and-const-member-functions)
 4. [Public and Private Members, Access Specifiers, and Access Functions](#4-public-and-private-members-access-specifiers-and-access-functions)
 5. [Member Functions Returning References to Data Members](#5-member-functions-returning-references-to-data-members)
 6. [Encapsulation (The Benefits of Data Hiding)](#6-encapsulation-the-benefits-of-data-hiding)
@@ -225,7 +225,7 @@ struct Widget2
 
 ---
 
-## 3. Const Class Objects and Const Member Functions
+## 3. Const Class Objects, Const Member Variables, and Const Member Functions
 
 - **Const objects must be initialized at the time of creation.**
 - Modifying the data members of const objects is **disallowed**:
@@ -272,6 +272,148 @@ public:
 
 const Counter c{ 21 };   // const only between the end of the ctor and the start of the dtor
 ```
+
+### Const Member Variables (Const Non-static Data Members)
+A **const member variable** is a **per-object constant**: each object can hold a different value, fixed once at construction and never changed for the lifetime of that object.
+
+```cpp
+class Account
+{
+    const int m_id;                         // must be set by every constructor
+    const std::string m_currency{ "USD" };  // default member initializer
+    double m_balance{};                     // ordinary, changeable member
+public:
+    Account(int id) : m_id{ id } {}
+    Account(int id, std::string_view cur) : m_id{ id }, m_currency{ cur } {}
+};
+```
+
+| | **Const object** | **Const member variable** |
+|---|---|---|
+| What is const | Every member, for that **one object** | That **one member**, in **every object** of the class |
+| Declared as | `const Account a{ 1 };` | `const int m_id;` inside the class |
+
+> [!NOTE]
+> For a value that is the same for **every** object, use a `static const` / `static constexpr` member instead. Static members are covered in Chapter 15.
+
+#### How Const Member Variables Must Be Initialized
+A const member must be **initialized**, by one of:
+- a **default member initializer**: `const std::string m_currency{ "USD" };`
+- the **member initializer list**: `Account(int id) : m_id{ id } {}`
+
+If both exist, the member initializer list wins over the default member initializer.
+
+```cpp
+Account(int id) { m_id = id; }   // ERROR: assignment of read-only member
+```
+
+- **Why:** by the time the constructor body runs, every member is already initialized ([Section 8](#8-constructor-member-initializer-lists)), so `=` in the body is **assignment**, not initialization, and a const member cannot be assigned.
+- A `const int` left out of the member initializer list (with no default member initializer) is also an error: *"uninitialized const member"*.
+
+> [!IMPORTANT]
+> This is one of the cases where the member initializer list is **mandatory**, not just preferred. The others are reference members, and members or bases with no default constructor.
+
+#### A Const Member Variable Is Const Even in a Non-const Object
+- Non-const member functions cannot modify it either:
+
+```cpp
+void deposit(double amount)
+{
+    m_balance += amount;   // OK: ordinary member
+    // m_id = 0;           // ERROR: still const inside a non-const member function
+}
+```
+
+- A const member cannot be `mutable` (`mutable const` contradicts itself, see [Mutable Data Members](#mutable-data-members)).
+
+> [!WARNING]
+> Casting const away and writing to a const member is **undefined behavior, even in a non-const object**: `const_cast<int&>(obj.m_id) = 99;`. Contrast with `const_cast` on `this`, where the object may have been created non-const. A const member is **always** created const.
+
+#### Only Static Members May Be `constexpr`
+
+```cpp
+constexpr int limit{ 10 };          // ERROR: non-static data member cannot be constexpr
+static constexpr int limit{ 10 };   // OK: class-wide compile-time constant
+```
+
+- **Why:** a non-static member lives inside each object, which may be created at runtime, so its value cannot be a compile-time constant of the class.
+
+#### Const Member Variables and the Implicit Default Constructor
+If a const member has **no default member initializer** (and is not of a class type with a user-provided default constructor), the implicit default constructor is **deleted**, because it would leave the const member uninitialized forever. `= default` is deleted for the same reason.
+
+```cpp
+class NoInit { const int m_value; public: int get() const { return m_value; } };
+// NoInit n;     // ERROR: use of deleted function 'NoInit::NoInit()'
+```
+
+> [!TIP]
+> Fix: give the const member a default member initializer, or write a constructor that initializes it.
+
+**Aggregates** may have const members. Aggregate initialization works, and `{}` value-initializes the const member to 0. Plain default-initialization does not:
+
+```cpp
+struct Point { const int x; const int y; };
+Point p{ 1, 2 };     // OK
+Point origin{};      // OK: x and y are 0
+// Point q;          // ERROR: use of deleted function 'Point::Point()'
+// p.x = 5;          // ERROR: assignment of read-only member
+```
+
+#### The Hidden Costs: Assignment Is Deleted and Moves Become Copies
+- Copy **construction** still works: it initializes the const member of a **new** object, which is allowed.
+- Copy **assignment** and move **assignment** are implicitly **deleted**: the const member cannot be assigned.
+
+```cpp
+b = a;                       // ERROR: copy assignment is deleted
+b = Employee{ "Bob", 50 };   // ERROR: move assignment is deleted
+std::swap(a, b);             // ERROR: swap needs move assignment
+staff.erase(staff.begin());  // ERROR: vector::erase shifts elements by assignment
+std::sort(/* ... */);        // ERROR: sort moves elements by assignment
+staff.push_back(e);          // OK: constructs, does not assign
+```
+
+> [!NOTE]
+> Chapter 21 shows how to write `operator=` by hand to assign only the non-const members.
+
+> [!CAUTION]
+> Move **construction** silently **copies** a const member. `std::move` on a const member produces `const T&&`, which cannot bind to `T&&` (the move constructor's parameter), so the copy constructor is chosen. For a `const std::string` member that is a full string copy where a cheap move was expected. After `Employee moved{ std::move(source) };`, `source.name` still holds the whole string. (Move semantics are covered in Chapter 22.)
+
+#### Best Practice: Prefer Private Non-const Members with Getters
+- **C++ Core Guidelines C.12:** *"Don't make data members const or references in a copyable or movable type."*
+- To make a value unchangeable for callers, make the member **private and non-const** and provide only a **getter** (no setter). Callers still cannot change it, but the class stays assignable, swappable, sortable, and cheaply movable.
+
+```cpp
+class Employee
+{
+    std::string m_name{};      // private, non-const: immutable to callers
+public:
+    const std::string& name() const { return m_name; }   // getter only, no setName()
+};
+```
+
+- For a value that is the same for every object, use **`static constexpr`** (class-wide constant).
+
+> [!TIP]
+> Const members are reasonable when the type is non-copyable and non-movable anyway, or is never reassigned (e.g. an immutable configuration object always handled through a pointer or reference).
+
+#### Const Pointer Member vs Pointer-to-const Member
+Two different "const"s, with very different effects on the class:
+
+| Declaration | What is const | Re-point `p`? | Write `*p`? | Class assignable? |
+|---|---|---|---|---|
+| `int* const p` | The **member** | No | Yes | **No** (like any const member) |
+| `const int* p` | The **pointee** | Yes | No | **Yes** |
+
+```cpp
+struct ConstPtrMember   { int* const p; };
+struct PtrToConstMember { const int* p; };
+
+ConstPtrMember c1{ &x };    *c1.p = 10;  /* c1.p = &y;  ERROR */
+PtrToConstMember c2{ &x };  c2.p = &y;   /* *c2.p = 20; ERROR */
+```
+
+> [!NOTE]
+> **Reference members** behave like const members: they must be initialized in the member initializer list, can never be reseated, and also make copy/move assignment deleted. Like pointers, they do **not** make the referent const (see [shallow constness](#shallow-constness-pointer-and-reference-members)).
 
 ### Const Member Functions
 - A **const member function** is a member function that **guarantees it will not modify the object** or call any non-const member functions (as they may modify the object).
@@ -568,6 +710,55 @@ double area() const
 > [!NOTE]
 > `std::mutex` is neither copyable nor movable, so a class with a mutex member loses its implicit copy and move operations. They must be written by hand if needed.
 
+### Constexpr in the Class Context (Summary)
+Every const-like qualifier a class can use, and where each is covered in depth:
+
+| Declaration | Meaning | Details |
+|---|---|---|
+| `const int m_id;` | Per-object constant | [Const Member Variables](#const-member-variables-const-non-static-data-members) |
+| `constexpr int m_x;` | **Error**: only `static` data members can be `constexpr` | [Only Static Members May Be `constexpr`](#only-static-members-may-be-constexpr) |
+| `static const int s_a{ 1 };` | Class-wide constant; in-class init only for integral/enum | [Chapter 15](../15_More_on_Classes/Readme.md#initialization-of-static-member-variables-inside-the-class-definition) |
+| `static constexpr double s_b{};` | Class-wide compile-time constant of any literal type | [Chapter 15](../15_More_on_Classes/Readme.md#initialization-of-static-member-variables-inside-the-class-definition) |
+| `static constinit inline int s_c;` | Class-wide, compile-time initialized, still mutable (C++20) | [F_Constexpr_functions, Section 3](../F_Constexpr_functions/Readme.md#3--constinit-and-compile-time-variable-initialization-c20) |
+| `constexpr Account(...)` | Constexpr constructor: makes the class a literal type | [Section 15](#15-constexpr-aggregates-and-classes) |
+| `consteval Account(...)` | Compile-time-only constructor (C++20) | [Section 15](#consteval-constructors-c20) |
+| `constexpr ~Account()` | Constexpr destructor (C++20): compile-time RAII | [Chapter 15](../15_More_on_Classes/Readme.md#constexpr-destructors-since-c20) |
+| `int get() const` | Const member function: callable on const objects | [Const Member Functions](#const-member-functions) |
+| `constexpr int get() const` | Constexpr **and** const: callable on `constexpr` objects at compile-time | [Section 15](#constexpr-constructors-and-member-functions) |
+| `constexpr void set(int)` | Constexpr but **not** const (C++14+): usable on non-const objects, including objects created during constant evaluation | [Constexpr Member Functions Are Not Implicitly Const](#constexpr-member-functions-are-not-implicitly-const-since-c14) |
+| `constexpr Account a{ ... };` | Constexpr object: implicitly `const`, so only `const` (and `static`) member functions can be called | [Section 15](#constexpr-constructors-and-member-functions) |
+
+```cpp
+class Account
+{
+    const int m_id;
+    int m_balance{};
+public:
+    static constexpr double s_rate{ 0.05 };
+    constexpr Account(int id, int balance) : m_id{ id }, m_balance{ balance } {}
+    constexpr int balance() const { return m_balance; }           // const + constexpr
+    constexpr void deposit(int amount) { m_balance += amount; }   // constexpr, NOT const
+};
+constexpr Account fixed{ 7, 500 };
+// fixed.deposit(1);   // ERROR: passing 'const Account' as 'this' argument discards qualifiers
+```
+
+**Class-specific constexpr traps** (all in [Section 15](#15-constexpr-aggregates-and-classes)):
+- `= default` constructors are `constexpr` automatically (no keyword needed).
+- A `mutable` member of a `constexpr` object cannot be read at compile-time.
+- A `static constexpr` member of the class's own type needs an out-of-class `inline constexpr` definition.
+- Literal-type rules: `constexpr` destructor, `constexpr` constructor (or aggregate), no `volatile` members, no virtual bases.
+
+**Full coverage of `constexpr` elsewhere:**
+
+| Topic | Where |
+|---|---|
+| `constexpr` variables, constant expressions, compile-time UB detection, `inline constexpr` | [Chapter 5, Section 2](../5_Constants_and_Strings/Readme.md#2--compile-time-programming-and-constexpr) |
+| `constexpr` references and pointers | [Chapter 12](../12_References_and_Pointers/Readme.md#constexpr-pointers) |
+| `constexpr`/`consteval` functions, `if constexpr`, lambdas, `constinit`, transient allocation | [F_Constexpr_functions](../F_Constexpr_functions/Readme.md) |
+| `std::vector` and `constexpr` (inside functions only) | [Chapter 16](../16_Dynamic_arrays_std_vector/Readme.md) |
+| `std::array` as the compile-time container | [Chapter 17](../17_Fixed-size_arrays_std_array_n_C-style_arrays/Readme.md) |
+
 ### 📁 Code Examples
 - [`1_const_object_example.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/14_Introduction_to_classes/14_3_Const_class_objects_n_const_member_functions/1_const_object_example.cpp) — ⚠️ Intentional compile errors: demonstrates what's disallowed on const objects
 - [`2_const_member_function_example.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/14_Introduction_to_classes/14_3_Const_class_objects_n_const_member_functions/2_const_member_function_example.cpp) — Const member functions: what they can/cannot do
@@ -588,6 +779,11 @@ double area() const
 - [`17_mutable_restrictions.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/14_Introduction_to_classes/14_3_Const_class_objects_n_const_member_functions/17_mutable_restrictions.cpp) — `mutable` is rejected on static, const, and reference members and on functions; mutable class-type members allow non-const calls
 - [`18_mutable_cache_lazy_evaluation.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/14_Introduction_to_classes/14_3_Const_class_objects_n_const_member_functions/18_mutable_cache_lazy_evaluation.cpp) — A `mutable std::optional` cache inside a const getter, with invalidation when the real data changes
 - [`19_mutable_mutex_thread_safety.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/14_Introduction_to_classes/14_3_Const_class_objects_n_const_member_functions/19_mutable_mutex_thread_safety.cpp) — "M&M rule": 8 threads call a const getter on one shared object, protected by a `mutable std::mutex` and a `mutable std::atomic` counter
+- [`20_const_member_variable_initialization.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/14_Introduction_to_classes/14_3_Const_class_objects_n_const_member_functions/20_const_member_variable_initialization.cpp) — Const member variables as per-object constants: default member initializer vs member initializer list, no assignment in the constructor body, still const in non-const objects, non-static `constexpr` rejected
+- [`21_const_member_deleted_default_ctor.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/14_Introduction_to_classes/14_3_Const_class_objects_n_const_member_functions/21_const_member_deleted_default_ctor.cpp) — A const member without an initializer deletes the implicit default constructor; aggregates with const members accept `{1, 2}` and `{}` but not `Point q;`
+- [`22_const_member_disables_assignment_and_move.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/14_Introduction_to_classes/14_3_Const_class_objects_n_const_member_functions/22_const_member_disables_assignment_and_move.cpp) — Copy construction works, but assignment, `std::swap`, `vector::erase` and `std::sort` fail; "moving" a `const std::string` member leaves the source string intact because it was copied
+- [`23_const_member_alternatives.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/14_Introduction_to_classes/14_3_Const_class_objects_n_const_member_functions/23_const_member_alternatives.cpp) — Core Guidelines C.12 alternative (private non-const member + getter) stays sortable and swappable; `static constexpr` class-wide constant; `int* const` vs `const int*` members
+- [`24_constexpr_in_class_context.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/14_Introduction_to_classes/14_3_Const_class_objects_n_const_member_functions/24_constexpr_in_class_context.cpp) — One `Account` class using every qualifier side by side: `const` member, rejected non-static `constexpr` member, `static const`/`static constexpr`/`static constinit` members, `constexpr` constructor, `constexpr const` vs `constexpr` non-const member functions, and a `constexpr` object
 
 ---
 
@@ -1191,35 +1387,91 @@ public:
 
 ## 15. Constexpr Aggregates and Classes
 
+> [!NOTE]
+> `constexpr` variables and constant expressions: [Chapter 5, Section 2](../5_Constants_and_Strings/Readme.md#2--compile-time-programming-and-constexpr). `constexpr` functions, `consteval`, `constinit`: [F_Constexpr_functions](../F_Constexpr_functions/Readme.md). `constexpr` in the class context, summarized: [Section 3](#3-const-class-objects-const-member-variables-and-const-member-functions) of this chapter.
+
 ### Constexpr Aggregates
 - **Aggregates implicitly support `constexpr`.**
+- More precisely: an aggregate is a literal type (so it can be `constexpr`) when **all of its members are literal types** and its destructor is `constexpr` (implicitly true for the compiler-generated one). An aggregate with a non-literal member (e.g. a member whose constructors are not `constexpr`, or a `volatile` member) is not.
 
 ### Constexpr Class Objects and Constexpr Constructors
-
 ### Literal Type
 - Is any type for which it might be possible to create an object within a **constant expression**.
 - Put another way, **an object can't be `constexpr` unless the type qualifies as a literal type**.
-- **Non-aggregate does not qualify to be a literal type if its constructor isn't `constexpr`.**
-
+- **Non-aggregate does not qualify to be a literal type if its constructor isn't `constexpr`.** More precisely: a non-aggregate class needs at least **one** `constexpr` constructor that is not a copy/move constructor.
 #### Nomenclature
 - A **literal** and a **literal type** are **distinct** (but related) things.
 - A **literal** is a constexpr value that is inserted into the source code.
 - A **literal type** is a type that can be used as the type of a constexpr value.
-
 - **A literal always has a literal type. However, a value or object with a literal type need not be a literal.**
-
 #### Some Examples of Literal Types
 - Scalar types (those holding a single value, such as fundamental types and pointers)
 - Reference types
 - Most aggregates
 - Classes that have a `constexpr` constructor
 
+#### Full Rules for a Class Type to Be a Literal Type (C++20)
+| # | Rule | Fails when... |
+|---|---|---|
+| 1 | The destructor is `constexpr` (a trivial compiler-generated destructor counts) | A user-written non-`constexpr` destructor. **Before C++20**, any user-written destructor (constexpr destructors: [Chapter 15](../15_More_on_Classes/Readme.md#constexpr-destructors-since-c20)) |
+| 2 | It is an aggregate, a lambda closure type, **or** has at least one `constexpr` constructor that is not a copy/move constructor | A non-aggregate whose constructors are all non-`constexpr` |
+| 3 | Every non-static data member and every base class is a **non-volatile** literal type | A `volatile` member, or a member/base of non-literal type |
+
+```cpp
+class NoConstexprCtor { int m_v{}; public: NoConstexprCtor(int v) : m_v{ v } {} };
+struct VolatileMember { volatile int v{ 1 }; };
+struct UserDtor { ~UserDtor() {} };
+
+// constexpr NoConstexprCtor c{ 5 };  // ERROR: ... is not literal
+// constexpr VolatileMember v{};      // ERROR: ... is not literal
+// constexpr UserDtor u{};            // ERROR: ... is not literal
+```
+
+- Constructors of classes with **virtual base classes** can never be `constexpr` (still true in C++26).
+- Arrays of literal types are literal types.
+- There is no reliable trait to test this: `std::is_literal_type` was deprecated in C++17 and removed in C++20. Test by creating a `constexpr` object.
+
+> [!NOTE]
+> **C++20 library effect:** `std::string` and `std::vector` have `constexpr` destructors (GCC 12+), so an aggregate holding a `std::string` becomes a literal type that can be used **inside** constant evaluation. A `constexpr` **variable** of it is still limited by "no heap memory may survive the evaluation" ([Chapter 5, Constexpr Strings](../5_Constants_and_Strings/Readme.md#constexpr-strings)).
+
+### Constexpr Constructors and Member Functions
 - **If you want your class to be able to be evaluated at compile-time, make your member functions and constructor `constexpr`.**
-- Implicitly defined constructors are `constexpr` if they can be defined as such. **Explicitly defaulted constructors must be explicitly defined as `constexpr`.**
+- Implicitly defined constructors are `constexpr` if they can be defined as such. ~~**Explicitly defaulted constructors must be explicitly defined as `constexpr`.**~~
+
+> [!IMPORTANT]
+> **Correction:** explicitly defaulted constructors do **not** need the `constexpr` keyword. A constructor defaulted on its first declaration (`Point() = default;`) is `constexpr` **automatically** if it can be, exactly like an implicit one. Writing `constexpr Point() = default;` is allowed and documents the intent. "If it can be" means every member and base gets a `constexpr` initialization; a member whose default constructor is not `constexpr` makes the defaulted constructor non-`constexpr`, and the class is then not a literal type (unless another `constexpr` constructor exists).
+
+```cpp
+struct Point { int x{ 1 }; int y{ 2 }; Point() = default; };   // implicitly constexpr
+constexpr Point p{};                                            // OK
+```
+
+#### Member Initialization in a Constexpr Constructor
+| Standard | Rule |
+|---|---|
+| **Before C++20** | **Every** member had to be initialized (member initializer list or default member initializer). `constexpr S() {}` with an uninitialized `int` member was an error (*"must be initialized by mem-initializer"*). |
+| **C++20** | A member may be left uninitialized, as long as it is assigned **before** anything reads it during constant evaluation (*"accessing uninitialized member"* otherwise). A `constexpr` **object** still needs every member initialized. |
+
 - **`constexpr` is part of the interface of the class**, and removing it later will break callers who are calling the function in a constant context.
 - **`constexpr` members may be needed with non-constexpr/non-const objects.**
 - When a `constexpr` function is evaluating in a compile-time context, **only `constexpr` functions can be called**.
-- `constexpr` member functions may be `const` or non-`const`.
+- `constexpr` member functions may be `const` or non-`const`. (They were implicitly `const` in C++11; since C++14 they are not. See [Section 3](#constexpr-member-functions-are-not-implicitly-const-since-c14).)
+- A `constexpr` object is implicitly `const`, so **only `const` member functions** can be called on it.
+- If a member function is defined outside the class with `constexpr`, its declaration inside the class must also say `constexpr` (otherwise: *"redeclaration differs in 'constexpr' from previous declaration"*).
+- `static` member functions can be `constexpr` (`Class::fn()` usable in constant expressions).
+- Member function chaining through `*this` works at compile-time (C++14).
+
+```cpp
+class Counter
+{
+    int m_value{};
+public:
+    constexpr int get() const;                                   // declared constexpr...
+    constexpr Counter& add(int n) { m_value += n; return *this; } // chaining
+    static constexpr int twice(int x) { return 2 * x; }
+};
+constexpr int Counter::get() const { return m_value; }           // ...and defined constexpr
+```
 
 ### Constexpr Non-const Member Functions Can Change Data Members
 - A non-const member function **can modify members of non-const objects**.
@@ -1229,14 +1481,80 @@ public:
 ```cpp
 constexpr const int& getX() const { return m_x; }
 ```
-
 A member function that returned a const pointer to const instead might look something like this:
 ```cpp
 constexpr const int* const getXPtr() const { return &m_x; }
 ```
 
+> [!NOTE]
+> The second `const` (top-level `const` on the returned pointer **value**) is ignored by the compiler; `-Wextra` warns *"type qualifiers ignored on function return type"*. Write `constexpr const int* getXPtr() const { return &m_x; }`.
+
+### Class Templates and Constexpr
+- Before C++23, if a `constexpr` member function of a class template cannot be `constexpr` for a particular template argument (e.g. `Wrapper<std::string>::get()` copies a `std::string` in C++17), it is **silently** treated as non-`constexpr` for that type. There is no error until that call is used where a constant expression is required.
+- C++23 (P2448) made "`constexpr` that can never be constant-evaluated" legal for all functions.
+
+### `consteval` Constructors (C++20)
+- A `consteval` constructor is an immediate function: **every construction must be a constant expression**.
+- The **object** does not have to be `constexpr`. It can be an ordinary runtime variable; only the constructor call runs at compile-time. Combined with `throw`, invalid arguments become compile errors:
+
+```cpp
+class Percent
+{
+    int m_value{};
+public:
+    consteval Percent(int v) : m_value{ v } { if (v < 0 || v > 100) throw std::out_of_range{ "bad" }; }
+    constexpr int get() const { return m_value; }
+};
+Percent tax{ 18 };            // OK, ordinary object
+// Percent bad{ 150 };        // compile ERROR
+// Percent p{ userInput };    // compile ERROR: argument is not a constant expression
+```
+
+> [!TIP]
+> `std::format` uses this technique (C++20) to check format strings at compile-time.
+
+### `mutable` Members and Constexpr Objects
+- Reading a `mutable` member of a `constexpr` object is **not** a constant expression (*"mutable 'Cache::hits' is not usable in a constant expression"*), because it may change at runtime. Its other members can be read normally.
+- A `mutable` member of an object created **inside** the constant evaluation can be read and modified (its whole lifetime is inside the evaluation). g++ 11 wrongly rejects this; GCC 14 accepts it.
+
+### `static constexpr` Data Member of the Class's Own Type
+- Inside its own definition the class is **incomplete**, so `static constexpr Point origin{ 0, 0 };` inside `struct Point` is an error (*"has incomplete type"*).
+- Fix (C++17): declare it inside the class, define it after the class:
+
+```cpp
+struct Point { int x{}, y{}; static const Point origin; };
+inline constexpr Point Point::origin{ 0, 0 };
+```
+
+- Other `static constexpr` members, and why they are implicitly inline since C++17: [Chapter 15](../15_More_on_Classes/Readme.md).
+
+### Operators, Copies, and Virtual Functions
+- Overloaded operators can be `constexpr` ([Chapter 21](../21_Operator_Overloading/Readme.md)). Defaulted comparisons (C++20: `operator==` and `operator<=>` `= default`) are `constexpr` automatically when possible.
+- User-defined literals can be `constexpr`: `constexpr Meters operator""_km(long double km) { return Meters{ km * 1000 }; }`.
+- Implicit copy/move constructors and assignment operators are `constexpr` when possible: `constexpr` objects can be copied into other `constexpr` objects, and objects created during constant evaluation can be assigned.
+- **C++20:** virtual functions can be `constexpr` and virtual dispatch works at compile-time. A `constexpr` function may override a non-`constexpr` one and vice versa.
+
+> [!NOTE]
+> g++ 11 has a bug with `constexpr virtual ~Base() = default;` (*"used before its definition"*); GCC 12+ accepts it.
+
+```cpp
+struct Vec2
+{
+    int x{}, y{};
+    constexpr Vec2 operator+(const Vec2& o) const { return { x + o.x, y + o.y }; }
+    bool operator==(const Vec2&) const = default;   // implicitly constexpr
+};
+static_assert(Vec2{ 1, 2 } + Vec2{ 3, 4 } == Vec2{ 4, 6 });
+```
+
 ### 📁 Code Examples
 - [`1_constexpr_aggregate.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/14_Introduction_to_classes/14_15_Constexpr_aggregates_n_classes/1_constexpr_aggregate.cpp) — `constexpr` with aggregate types
-- [`2_constexpr_non_aggregate.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/14_Introduction_to_classes/14_15_Constexpr_aggregates_n_classes/2_constexpr_non_aggregate.cpp) — `constexpr` constructor in non-aggregate class
+- [`2_constexpr_non_aggregate.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/14_Introduction_to_classes/14_15_Constexpr_aggregates_n_classes/2_constexpr_non_aggregate.cpp) — `constexpr` constructor in non-aggregate class (it is what makes the class a literal type)
 - [`3_constexpr_members_needed_by_non_constexpr.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/14_Introduction_to_classes/14_15_Constexpr_aggregates_n_classes/3_constexpr_members_needed_by_non_constexpr.cpp) — `constexpr` members called from non-constexpr context
 - [`4_constexpr_non_const_member_can_modify_data.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/14_Introduction_to_classes/14_15_Constexpr_aggregates_n_classes/4_constexpr_non_const_member_can_modify_data.cpp) — `constexpr` non-const member functions modifying data members
+- [`5_literal_type_rules.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/14_Introduction_to_classes/14_15_Constexpr_aggregates_n_classes/5_literal_type_rules.cpp) — The three literal-type rules: non-constexpr constructor, `volatile` member, user-written destructor and virtual base all fail; `constexpr` destructor works; an aggregate holding `std::string` is literal with C++20 library support
+- [`6_defaulted_ctor_is_constexpr.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/14_Introduction_to_classes/14_15_Constexpr_aggregates_n_classes/6_defaulted_ctor_is_constexpr.cpp) — `= default` constructors are `constexpr` automatically (correction), when they cannot be, and the C++20 rule for uninitialized members
+- [`7_constexpr_member_function_rules.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/14_Introduction_to_classes/14_15_Constexpr_aggregates_n_classes/7_constexpr_member_function_rules.cpp) — Declaration/definition must agree, chaining via `*this`, `static constexpr` member function, returning references/pointers, and class-template members that are silently non-`constexpr` for `std::string`
+- [`8_consteval_constructor.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/14_Introduction_to_classes/14_15_Constexpr_aggregates_n_classes/8_consteval_constructor.cpp) — A `Percent` type whose `consteval` constructor validates the value at compile-time, used as an ordinary runtime object
+- [`9_mutable_and_self_type_static_members.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/14_Introduction_to_classes/14_15_Constexpr_aggregates_n_classes/9_mutable_and_self_type_static_members.cpp) — `mutable` members of a `constexpr` object are not readable at compile-time; `static constexpr` member of the class's own type via an out-of-class `inline constexpr` definition
+- [`10_constexpr_operators_and_virtual.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/14_Introduction_to_classes/14_15_Constexpr_aggregates_n_classes/10_constexpr_operators_and_virtual.cpp) — `constexpr operator+`, defaulted `==`/`<=>`, a `constexpr` user-defined literal, `constexpr` copy/assignment, and compile-time virtual dispatch (C++20)

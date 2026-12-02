@@ -56,6 +56,14 @@
         Constexpr References:
             • Can only bind to static duration objects (globals, static locals).
             • Syntax: `constexpr const int& ref = x;`
+            • constexpr does NOT make the referent const (constexpr int& r{g}; r = 7; is fine).
+            • Binding ≠ reading: value readable at compile-time only if referent is constexpr/const int.
+            • constexpr const int& r{5}; OK at namespace scope / static local, error as plain local.
+        Constexpr Pointers:
+            • constexpr int* p{&g}; → type int* const (pointer const, pointee NOT const).
+            • Address must be static storage / function / nullptr; &local → error.
+            • *p at compile-time only if pointee is constexpr/const int.
+            • Deref one-past-end, or < between unrelated objects → not constant.
 
     🔹 5 — PASS BY REFERENCE
     -------------------------------------------------------------

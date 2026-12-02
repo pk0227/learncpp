@@ -186,11 +186,21 @@ A `const std::vector` must be initialized, and then cannot be modified. The elem
 > - **Disallowed**: The element type of a `std::vector` must not be defined as `const` (e.g., `std::vector<const int>` is **ill-formed/disallowed** because elements must be assignable/erasable).
 > - **`constexpr` limitations**: `std::vector` **cannot** be made `constexpr` in the ordinary (non-transient) sense — it cannot persist from compile-time into runtime. If you need a `constexpr` array for static lookup tables at runtime, use **`std::array`**.
 > - **C++20 Update**: In C++20, `std::vector` gained limited `constexpr` support for **transient compile-time allocations** inside `constexpr`/`consteval` functions (where all allocations are freed before compile-time evaluation completes).
+>   Almost every member function is `constexpr` (constructors, `push_back`, `size()`, `operator[]`, destructor); library support: GCC 12+. See [F_Constexpr_functions, Section 8](../F_Constexpr_functions/Readme.md#8--dynamic-allocation-during-constant-evaluation-transient-allocation-c20).
+
+> [!TIP]
+> Pattern: compute with a temporary `std::vector` inside a `constexpr` function, copy the result into a `std::array`, and keep the `std::array` as the `constexpr` variable:
+> ```cpp
+> constexpr std::array<int, 4> evens() { std::vector<int> tmp{}; /* fill */ std::array<int, 4> r{}; /* copy */ return r; }
+> constexpr auto g_evens{ evens() };            // OK: std::array owns no heap memory
+> // constexpr std::vector<int> g_bad{ 1, 2 }; // ERROR: heap memory would survive the evaluation
+> ```
 
 ---
 
 ### 📁 Code Examples for Section 2
 - [`16_1_Introduction_to_std_vector_n_list_constructors/1_vectors.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/16_Dynamic_arrays_std_vector/16_1_Introduction_to_std_vector_n_list_constructors/1_vectors.cpp): Demonstrates list initialization `{}` vs direct initialization `()`, member vector default initialization workaround `{std::vector<int>(20)}`, constructor fallback behavior with user-defined types (`std::vector<Foo> v3{12}`), and `const std::vector`.
+- [`16_1_Introduction_to_std_vector_n_list_constructors/2_constexpr_and_std_vector.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/16_Dynamic_arrays_std_vector/16_1_Introduction_to_std_vector_n_list_constructors/2_constexpr_and_std_vector.cpp): A `std::vector` used inside constexpr functions (C++20, GCC 12+), the vector-to-`std::array` pattern, the rejected `constexpr std::vector` variable, and why a vector parameter's size allows only a runtime `assert` while a `std::array`'s size is a compile-time value.
 
 ---
 
@@ -346,6 +356,8 @@ std::cout << prime.data()[index] << '\n'; // OK: no sign conversion warnings!
      assert(arr.size() >= 4); // catches bug in Debug mode
      ```
      Because `std::vector::size()` is a runtime function, we can only use runtime `assert` (not `static_assert`).
+
+     **Precision:** since C++20 `std::vector::size()` **is** `constexpr`. The real reason is that the vector **object** is created at runtime, so its size is not a constant expression. `static_assert(v.size() >= 4)` on a `std::vector` parameter fails even in C++23 (P2280 does not help, because `size()` must read the vector's data members). `std::array` is different: its length is part of its **type**.
   2. **Use `std::array`**: If the length is known at compile time, use `std::array` so you can enforce the size via `static_assert`.
   3. **Best practice**: Avoid writing functions that rely on arbitrary minimum container lengths; prefer generic traversals or range algorithms.
 

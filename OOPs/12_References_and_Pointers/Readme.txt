@@ -109,6 +109,15 @@ Constexpr Lvalue References:
     -- A constexpr reference CANNOT bind to local variables (their stack addresses are only determined at runtime).
     -- When defining a constexpr reference to a const object, both qualifiers are required:
        constexpr const int& ref { g_const_var }; // constexpr applies to reference; const applies to referent type.
+    -- constexpr does NOT make the referred object const: through constexpr int& ref { g_x }; the object can still be
+       modified at runtime (ref = 7;).
+    -- Binding is not the same as reading: reading the VALUE through a constexpr reference at compile-time also requires the
+       referred object to be usable in constant expressions (constexpr, or const int with a constant initializer).
+       constexpr int& ref { g_x }; is valid, but static_assert(ref == 6); fails because g_x is a plain int.
+    -- A constexpr reference may also bind to a subobject of a static object (e.g. a member of a constexpr global).
+    -- A constexpr const reference to a temporary (constexpr const int& r { 5 };) works at namespace scope or as a static
+       local, because the temporary then gets static storage duration. As an ordinary local it is an error.
+    (constexpr variables and constant expressions in general: Chapter 5. Constexpr pointers: Section 12.5.)
 
 
 12.4 -- Pass by Const Lvalue Reference
@@ -144,6 +153,23 @@ Const and Pointers:
     2. Pointer to const (low-level const): const int* ptr; (referent cannot be modified through pointer; pointer can be reseated).
     3. Const pointer (top-level const): int* const ptr { &x }; (pointer address is immutable; referent can be modified).
     4. Const pointer to const: const int* const ptr { &x }; (neither pointer nor referent can be modified).
+Constexpr Pointers:
+    -- constexpr applies to the POINTER itself (top-level), never to the pointee:
+           constexpr int* p { &g };          // p has type int* const: p cannot be reseated, *p can be modified
+           constexpr const int* q { &gc };   // q has type const int* const
+       Write const as usual to make the pointee const.
+    -- The address must be a constant expression: the address of an object with static storage duration (global, static
+       local, static member, string literal), the address of a function, or nullptr. The address of a local (stack)
+       variable is only known at runtime: constexpr int* p { &local }; → error "'& local' is not a constant expression".
+    -- Dereferencing a constexpr pointer at compile-time requires the pointee to be usable in constant expressions
+       (constexpr, or const int with a constant initializer). static_assert(*p == 5); fails if *p is a plain int global.
+    -- Pointer arithmetic is allowed inside an array and to one-past-the-end. Dereferencing one-past-the-end, or comparing
+       the addresses of unrelated objects with < / >, is not a constant expression. (Forming a pointer further past the end
+       is also not allowed by the standard, but GCC 11 and 14 do not diagnose it.)
+    -- constexpr function pointers can be called at compile-time if the function is constexpr:
+           constexpr int (*fp)(int) { &square };   static_assert(fp(4) == 16);
+    -- Inside a constexpr function evaluated at compile-time, ordinary pointers to its local variables are fine: they live
+       entirely inside the evaluation.
 
 Null Pointers:
     -- A null pointer points to nothing.
@@ -293,6 +319,7 @@ Chapter folder: 12_References_and_Pointers/
     4_nullify_ptr_using_ref.cpp
     5_NULL_0_nullptr.cpp
     6_NULL_0_nullptr.cpp
+    7_constexpr_pointers.cpp
 
 12_6_return_by_reference_n_return_by_address/
     1_return_by_reference_scope.cpp

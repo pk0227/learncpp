@@ -93,6 +93,14 @@
 
         constexpr (C++17):
             static constexpr int max{100};  // Implicitly inline
+            • static const in-class: integral/enum only; double etc. need constexpr.
+            • Pre-C++17: odr-used static constexpr (bound to const&, e.g. std::max) needs
+              `constexpr int S::max;` in a .cpp → else "undefined reference". C++17: redundant.
+            • C++20: static constinit inline → compile-time init, mutable (SIOF-safe).
+        Constexpr destructor (C++20):
+            • = default / implicit dtor constexpr automatically; enables compile-time RAII
+              (new in ctor, delete in dtor) → why vector/string/unique_ptr work in constexpr.
+            • Not allowed with virtual base classes.
 
         ⚠️ Non-const static members need external definition (unless inline).
 

@@ -125,9 +125,13 @@
         Static variables allowed in constexpr:
 
         constexpr int counter() {
-            static int count = 0;  // OK in C++23
-            return ++count;
-        }
+            static int count = 0;  // OK to DECLARE in C++23 (GCC 12+)...
+            return ++count;        // ...but only RUNTIME calls work:
+        }                          // constexpr int x{ counter() }; → still an error
+        static constexpr locals ARE usable at compile-time (P2647, GCC 13+):
+            constexpr int f(int i) { static constexpr int t[]{1, 2, 3}; return t[i]; }
+        Also C++23: goto/labels and non-literal variables may appear (if not evaluated),
+        no "must be constant-evaluable for some args" rule (P2448), consteval propagation for templates/lambdas (P2564).
 
     🔹 9 — OTHER NOTABLE FEATURES
     -------------------------------------------------------------

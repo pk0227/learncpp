@@ -57,6 +57,9 @@
     Const and constexpr std::array
         -- A std::array can be declared const; all its elements are treated as const.
         -- std::array fully supports constexpr, allowing compile-time initialization and better optimization.
+           By standard: C++11 constexpr creation and const access; C++17 the non-const members (operator[], at(), begin()...)
+           are constexpr, so an array can be filled inside a constexpr function and returned; C++20 fill()/swap() and most of
+           <algorithm>/<numeric> (std::sort, std::accumulate...) are constexpr, so a table can even be sorted at compile-time.
         -- constexpr support is a key advantage of std::array over std::vector.
 
         const std::array<int, 5> a{2, 3, 5, 7, 11};      // read-only array
@@ -85,6 +88,8 @@
         constexpr auto a3 = std::to_array({9, 7, 5});         // type and size deduced
 
         constexpr auto s  = std::to_array<short>({9, 7, 5});  // useful for non-literal types
+           ⚠️ Correction: short IS a literal type. to_array<short> is useful because there is no literal SUFFIX for short, so
+           CTAD (std::array{ 9, 7, 5 }) would deduce int. to_array lets you name the element type and still deduce the size.
 
         Guideline:
         Prefer direct std::array (with CTAD) when possible; use std::to_array only when necessary.
@@ -149,6 +154,9 @@
                     // constexpr int n{ std::size(arr) }; // error (pre-C++23)
                 }
             This defect is fixed in C++23 (P2280), but compiler support may be limited.
+            (Verified: GCC 14 accepts it in ALL language modes, because it is applied as a defect fix; g++ 11 rejects it.
+             It only works for std::array, whose size comes from its TYPE; a std::vector reference parameter's size is still
+             not a constant expression: Chapter 16.)
             
             Workaround:
                 -- Use a function template with the array length as a non-type template parameter:

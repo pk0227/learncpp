@@ -33,7 +33,8 @@
     -------------------------------------------------------------
         - Compiler needs full definition (not just forward declaration).
         - ✅ Define in header files for multi-file usage.
-        - Forward declaration works for runtime-only calls.
+        - ❌ Forward-declaring and defining in another .cpp is ILL-FORMED (inline must be defined in every
+          TU that uses it) → GCC "used but never defined" warning + frequent "undefined reference" link error.
 
     🔹 4 — EVALUATION TIMING CATEGORIES
     -------------------------------------------------------------
@@ -63,7 +64,11 @@
         int b = square(x);            // ❌ Error (x not compile-time constant)
 
         🔍 std::is_constant_evaluated() / if consteval (C++23):
-            • Returns true when compiler forced to evaluate at compile-time.
+            • Returns true when compiler forced to evaluate at compile-time (incl. trial eval of
+              const-int / static initializers). False when the optimizer merely folds the call.
+            • ⚠️ if constexpr (std::is_constant_evaluated()) → ALWAYS true (bug; GCC warns).
+            • ⚠️ Inside if (std::is_constant_evaluated()), consteval calls with params fail;
+              if consteval's branch is an immediate context → allowed (C++23, GCC 12+).
             • C++23 `if consteval` preferred over `if (std::is_constant_evaluated())`.
 
     🔹 6 — CONSTEXPR/CONSTEVAL FUNCTIONS CAN...
@@ -71,7 +76,10 @@
         ✅ Use non-const local variables.
         ✅ Use function params/local vars as args to constexpr function calls.
         ✅ Call non-constexpr functions (only in non-constant contexts).
-        ✅ Modify static locals (C++23).
+        ✅ Declare static locals (C++23) — but only RUNTIME calls may reach/modify them;
+           static constexpr locals are usable at compile-time (P2647).
+        ✅ throw for validation: bad constant arg → compile error; bad runtime arg → exception.
+        ✅ new/delete if freed in the same evaluation (C++20 transient allocation).
 
         ⚠️ Calling non-constexpr functions:
             • OK in runtime evaluation.
@@ -82,7 +90,7 @@
         ✅ Pure Functions → Always constexpr:
             Pure function criteria:
                 • Same inputs → same output (deterministic).
-                • No side effects (no I/O, no global/static modifications in C++20).
+                • No side effects (no I/O, no global/static modifications).
 
         ✅ When to use constexpr:
             • Function CAN be used in constant expressions.
@@ -111,3 +119,19 @@
         ⚠️ Constexpr is part of interface (breaking change if removed).
         ✅ Consteval enforces compile-time evaluation (stricter).
         🎯 Pure functions should be constexpr by default.
+
+    🔹 9 — MORE INTERVIEW POINTS
+    -------------------------------------------------------------
+        • Force compile-time in a runtime context: consteval auto force(auto v){ return v; }
+        • Pre-C++23: a constexpr fn must be constant-evaluable for SOME args (P2448 removed this).
+        • constexpr fn calling consteval with its params: error. C++23 P2564 (GCC 14+) makes the
+          caller an immediate function instead, but ONLY for templates, lambdas, defaulted members.
+        • consteval: no address in runtime code; consteval virtual ↔ consteval overrides only.
+        • constinit: static/thread storage only; NOT const; not usable in constant expressions;
+          can't combine with constexpr; extern constinit removes TLS init checks.
+        • if constexpr (C++17): discarded branch NOT instantiated in templates; outside templates
+          both branches still checked.
+        • Lambdas implicitly constexpr since C++17; consteval lambdas C++20.
+        • GCC limits: depth 512, loop 262144, ops 33554432 → compile error when exceeded.
+        • std::sqrt etc. are NOT constexpr (≤ C++23); GCC folds them as an extension → not portable.
+        • constexpr structured bindings: C++26 (not C++23).

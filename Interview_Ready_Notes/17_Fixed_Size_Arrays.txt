@@ -70,6 +70,9 @@
         Constexpr Length (Pre-C++23 Caveat):
             • size() returns constexpr value on non-ref objects.
             • Passing by reference breaks constexpr (language defect).
+              Fixed by P2280 (C++23): GCC 14 accepts in all modes; g++ 11 does not.
+        constexpr by standard: C++17 non-const members; C++20 constexpr std::sort/accumulate
+            → sort a table at compile-time. to_array<short>: no short literal suffix (short IS literal).
             • Workaround: Use template parameter N.
 
     🔹 5 — PASSING & RETURNING

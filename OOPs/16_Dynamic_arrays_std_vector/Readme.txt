@@ -158,6 +158,12 @@
         NOTEs : 
         -- The element type of a std::vector must not be defined as const (e.g. std::vector<const int> is disallowed).
         -- One of the biggest downsides of std::vector is that it cannot be made constexpr. If you need a constexpr array, use std::array.
+           Precisely: a constexpr std::vector VARIABLE is impossible, because its elements live in heap memory and memory allocated
+           during constant evaluation must be freed before the evaluation ends.
+        -- C++20 update: almost every std::vector member function is constexpr (constructors, push_back, size(), operator[],
+           destructor), so a std::vector CAN be created, used and destroyed INSIDE a constexpr function (library support:
+           GCC 12+). Pattern: compute with a temporary vector, copy the result into a std::array, keep the std::array as the
+           constexpr variable. (Transient allocation: F_Constexpr_functions, Section 8.)
     
 3 — std::vector and the unsigned length and subscript problem
     The container length sign problem
@@ -286,6 +292,10 @@
         -- The compiler will happily let you pass in arrays where index is out of bounds.
         -- One option here is to assert on arr.size(), which will catch such errors when run in a debug build configuration. 
            Because std::vector::size() is a non-constexpr function, we can only do a runtime assert here.
+           ⚠️ Correction: since C++20 std::vector::size() IS constexpr. The real reason is that the vector OBJECT is created at
+           runtime, so its size is not a constant expression. static_assert(v.size() >= 4) on a std::vector parameter fails even
+           in C++23 (P2280 does not help, because size() must read the vector's data members). std::array is different: its
+           length is part of its TYPE.
         -- A better option is to avoid using std::vector in cases where we need to assert on array length. Using a type that 
            supports constexpr arrays (e.g. std::array) is probably a better choice, as we can static_assert on the length of 
            a constexpr array.
@@ -548,6 +558,7 @@
         Asserting on array length with a count enumerator
             -- If our array is constexpr (std::array (and C-style arrays)), then we should use static_assert. 
             -- If our array is non-constexpr (std::vector as it doesn’t support constexpr), then we should use assert .
+               (More precisely: a std::vector cannot be a constexpr variable, so its length is never a compile-time constant.)
         
     Arrays and enum classes
         -- Because unscoped enumerations pollute the namespace they are defined in with their enumerators, it is preferable to 

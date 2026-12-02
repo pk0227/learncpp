@@ -136,7 +136,7 @@ OOP brings a number of other useful concepts to the table:
 
     -- If your class type has no data members, prefer using a namespace.
     
-3. Const class objects and const member functions
+3. Const class objects, const member variables and const member functions
     -- Const objects must be initialized at the time of creation.
     -- Modifying the data members of const objects is disallowed.
         -- changing member variables directly (if they are public).
@@ -170,6 +170,108 @@ OOP brings a number of other useful concepts to the table:
            (release resources, reset handles).
         -- That is why constructors and destructors are always called with a non-const this, and why neither
            can be declared const.
+
+    Const member variables (const non-static data members)
+        -- A const member variable is a PER-OBJECT constant: each object can hold a different value, fixed once
+           at construction and never changed for the lifetime of that object.
+               class Account
+               {
+                   const int m_id;                         // must be set by every constructor
+                   const std::string m_currency{ "USD" };  // default member initializer
+                   double m_balance{};                     // ordinary, changeable member
+               public:
+                   Account(int id) : m_id{ id } {}
+                   Account(int id, std::string_view cur) : m_id{ id }, m_currency{ cur } {}
+               };
+        -- Compare with a const OBJECT: a const object makes every member const from the outside, for that one
+           object. A const member is const in EVERY object of the class, const or not.
+        -- (For a value that is the same for every object, use a static const / static constexpr member instead.
+           Static members are covered in Chapter 15.)
+
+        How const member variables must be initialized
+            -- A const member must be INITIALIZED, by one of:
+                   -- a default member initializer:     const std::string m_currency{ "USD" };
+                   -- the member initializer list:      Account(int id) : m_id{ id } {}
+            -- If both exist, the member initializer list wins over the default member initializer.
+            -- Assigning it in the constructor body is an error:
+                   Account(int id) { m_id = id; }   // ERROR: assignment of read-only member
+               Why: by the time the constructor body runs, every member is already initialized (Section 8), so
+               "=" in the body is ASSIGNMENT, not initialization, and a const member cannot be assigned.
+               (A const int left out of the member initializer list is also an error: "uninitialized const member".)
+            -- This is one of the cases where the member initializer list is mandatory, not just preferred.
+               (The others: reference members, and members or bases with no default constructor.)
+
+        A const member variable is const even in a non-const object
+            -- Non-const member functions cannot modify it either:
+                   void deposit(double amount) { m_balance += amount;  /* m_id = 0;  ERROR */ }
+            -- A const member cannot be mutable (mutable const contradicts itself, see below).
+            -- Casting const away and writing to a const member is undefined behavior, EVEN IN A NON-CONST OBJECT:
+                   const_cast<int&>(obj.m_id) = 99;   // UB: the member itself was created const
+               (Contrast with const_cast on this: there, the object may have been created non-const.
+                A const member is always created const.)
+
+        Only static members may be constexpr
+            -- constexpr int limit{ 10 };          // ERROR: non-static data member cannot be constexpr
+               static constexpr int limit{ 10 };   // OK: class-wide compile-time constant
+            -- Why: a non-static member lives inside each object, which may be created at runtime, so its value
+               cannot be a compile-time constant of the class.
+
+        Const member variables and the implicit default constructor
+            -- If a const member has NO default member initializer (and is not of a class type with a
+               user-provided default constructor), the implicit default constructor is DELETED, because it would
+               leave the const member uninitialized forever. "= default" is deleted for the same reason.
+                   class NoInit { const int m_value; public: int get() const { return m_value; } };
+                   // NoInit n;     // ERROR: use of deleted function 'NoInit::NoInit()'
+            -- Fix: give the const member a default member initializer, or write a constructor that initializes it.
+            -- Aggregates may have const members. Aggregate initialization works, and {} value-initializes the const
+               member to 0. Plain default-initialization does not:
+                   struct Point { const int x; const int y; };
+                   Point p{ 1, 2 };     // OK
+                   Point origin{};      // OK: x and y are 0
+                   // Point q;          // ERROR: use of deleted function 'Point::Point()'
+                   // p.x = 5;          // ERROR: assignment of read-only member
+
+        The hidden costs: assignment is deleted and moves become copies
+            -- Copy CONSTRUCTION still works: it initializes the const member of a NEW object, which is allowed.
+            -- Copy ASSIGNMENT and move ASSIGNMENT are implicitly DELETED: the const member cannot be assigned.
+               Consequences:
+                   b = a;                       // ERROR: copy assignment is deleted
+                   b = Employee{ "Bob", 50 };   // ERROR: move assignment is deleted
+                   std::swap(a, b);             // ERROR: swap needs move assignment
+                   staff.erase(staff.begin());  // ERROR: vector::erase shifts elements by assignment
+                   std::sort(...);              // ERROR: sort moves elements by assignment
+               push_back / emplace_back still work: they CONSTRUCT elements, they do not assign them.
+               (Chapter 21 shows how to write operator= by hand to assign only the non-const members.)
+            -- Move CONSTRUCTION silently COPIES a const member: std::move on a const member produces const T&&,
+               which cannot bind to T&& (the move constructor's parameter), so the copy constructor is chosen.
+               For a const std::string member that is a full string copy where a cheap move was expected.
+               After  Employee moved{ std::move(source) };  source.name still holds the whole string.
+               (Move semantics are covered in Chapter 22.)
+
+        Best practice: prefer private non-const members with getters
+            -- C++ Core Guidelines C.12: "Don't make data members const or references in a copyable or movable type."
+            -- To make a value unchangeable for callers, make the member PRIVATE and NON-const and provide only a
+               getter (no setter). Callers still cannot change it, but the class stays assignable, swappable,
+               sortable, and cheaply movable.
+                   class Employee
+                   {
+                       std::string m_name{};      // private, non-const: immutable to callers
+                   public:
+                       const std::string& name() const { return m_name; }   // getter only, no setName()
+                   };
+            -- For a value that is the same for every object, use  static constexpr  (class-wide constant).
+            -- Const members are reasonable when the type is non-copyable and non-movable anyway, or is never
+               reassigned (e.g. an immutable configuration object always handled through a pointer or reference).
+
+        Const pointer member vs pointer-to-const member
+            -- Two different "const"s, with very different effects on the class:
+                   int* const p   -> the MEMBER is const: p cannot be re-pointed, *p can still change.
+                                     Makes the class non-assignable, like any const member.
+                   const int* p   -> the POINTEE is const: *p cannot change through p, p can be re-pointed.
+                                     The member itself is not const, so the class stays assignable.
+            -- Reference members behave like const members: they must be initialized in the member initializer
+               list, can never be reseated, and also make copy/move assignment deleted.
+               (And, like pointers, they do not make the referent const: see shallow constness below.)
 
     Const member functions
         -- A const member function is a member function that guarantees it will not modify the object or call any non-const member functions (as they may modify the object).
@@ -366,6 +468,36 @@ OOP brings a number of other useful concepts to the table:
                }
         -- Side effect: std::mutex is neither copyable nor movable, so a class with a mutex member loses its
            implicit copy and move operations. They must be written by hand if needed.
+
+    constexpr in the class context (summary and where to find the details)
+        -- Every const-like qualifier a class can use:
+               const int m_id;                   per-object constant (const member variables, above)
+               constexpr int m_x;                ERROR: only STATIC data members can be constexpr (above)
+               static const int s_a{ 1 };        class-wide constant; in-class init only for integral/enum   -> Chapter 15, Section 6
+               static constexpr double s_b{};    class-wide compile-time constant of any literal type        -> Chapter 15, Section 6
+               static constinit inline int s_c;  class-wide, compile-time initialized, still mutable (C++20) -> F_Constexpr_functions, Section 3
+               constexpr Account(...)            constexpr constructor: makes the class a literal type       -> Section 15 of this chapter
+               consteval Account(...)            compile-time-only constructor (C++20)                       -> Section 15 of this chapter
+               constexpr ~Account()              constexpr destructor (C++20): compile-time RAII             -> Chapter 15, Section 4
+               int get() const                   const member function: callable on const objects (above)
+               constexpr int get() const         constexpr AND const: callable on constexpr objects at compile-time
+               constexpr void set(int)           constexpr but NOT const (C++14+): usable on non-const objects, including
+                                                 objects created during constant evaluation (above, "constexpr member
+                                                 functions are not implicitly const")
+               constexpr Account a{ ... };       constexpr object: implicitly const, so only const member functions
+                                                 (and static ones) can be called on it
+        -- Class-specific constexpr traps (all in Section 15 of this chapter):
+               -- "= default" constructors are constexpr automatically (no keyword needed)
+               -- a mutable member of a constexpr object cannot be read at compile-time
+               -- a static constexpr member of the class's own type needs an out-of-class inline constexpr definition
+               -- literal-type rules: constexpr destructor, constexpr constructor (or aggregate), no volatile members,
+                  no virtual bases
+        -- Full coverage of constexpr elsewhere:
+               -- constexpr variables, constant expressions, compile-time UB detection, inline constexpr -> Chapter 5, Section 2
+               -- constexpr references and pointers                                                  -> Chapter 12 (12.3, 12.5)
+               -- constexpr / consteval functions, if constexpr, lambdas, constinit, transient allocation -> F_Constexpr_functions
+               -- std::vector and constexpr (inside functions only)                                    -> Chapter 16
+               -- std::array as the compile-time container                                             -> Chapter 17
 
 4. Public and private members and access specifiers and access functions
     -- Member access : Each member of a class type has a property called an access level that determines who can access that member.
@@ -763,47 +895,113 @@ OOP brings a number of other useful concepts to the table:
             -- This is widely used in standard library templates (e.g. std::pair, std::optional) where a wrapper constructor is explicit if and only if the wrapped type's constructor is explicit.
 
 15. Constexpr aggregates and classes
+    (constexpr variables and constant expressions: Chapter 5, Section 2. constexpr functions, consteval, constinit:
+     F_Constexpr_functions. constexpr in the class context, summarized: Section 3 of this chapter.)
     Constexpr aggregates
         -- aggregates implicitly support constexpr.
-
+           More precisely: an aggregate is a literal type (so it can be constexpr) when all of its members are literal types
+           and its destructor is constexpr (implicitly true for the compiler-generated one). An aggregate with a
+           non-literal member (e.g. a member whose constructors are not constexpr, or a volatile member) is not.
     Constexpr class objects and constexpr constructors
     Literal type
         -- is any type for which it might be possible to create an object within a constant expression.
         -- Put another way, an object can’t be constexpr unless the type qualifies as a literal type.
         -- Non-aggregate does not qualify to be Literal type if its constructor isn't a constexpr.
-
+           More precisely: a non-aggregate class needs at least ONE constexpr constructor that is not a copy/move constructor.
         Nomenclature
         -- A literal and a literal type are distinct (but related) things. 
         -- A literal is a constexpr value that is inserted into the source code. 
         -- A literal type is a type that can be used as the type of a constexpr value. 
-        
         -- A literal always has a literal type. However, a value or object with a literal type need not be a literal.
-
         Some Examples
         -- Scalar types (those holding a single value, such as fundamental types and pointers)
         -- Reference types
         -- Most aggregates
         -- Classes that have a constexpr constructor
-
+        Full rules for a class type to be a literal type (C++20)
+            1. Its destructor is constexpr. A trivial (compiler-generated, does-nothing) destructor counts.
+               Before C++20 the destructor had to be trivial: any user-written destructor made the type non-literal.
+               (constexpr destructors: Chapter 15, Section 4.)
+            2. It is an aggregate, a lambda closure type, OR it has at least one constexpr constructor that is not a
+               copy/move constructor.
+            3. Every non-static data member and every base class is a non-volatile literal type.
+            -- Constructors of classes with VIRTUAL base classes can never be constexpr (still true in C++26).
+            -- Arrays of literal types are literal types.
+            -- There is no reliable trait to test this: std::is_literal_type was deprecated in C++17 and removed in C++20.
+               Test by creating a constexpr object.
+            -- C++20 library effect: std::string and std::vector have constexpr destructors (GCC 12+), so an aggregate holding
+               a std::string becomes a literal type that can be used inside constant evaluation. A constexpr VARIABLE of it is
+               still limited by "no heap memory may survive the evaluation" (Chapter 5, Constexpr strings).
     -- If you want your class to be able to be evaluated at compile-time, make your member functions and constructor constexpr.
     -- Implicitly defined constructors are constexpr if they can be defined as such. Explicitly defaulted constructors must be explicitly defined as constexpr.
+       ⚠️ Correction: explicitly defaulted constructors do NOT need the constexpr keyword. A constructor defaulted on its first
+       declaration (Point() = default;) is constexpr automatically if it can be, exactly like an implicit one. Writing
+       "constexpr Point() = default;" is allowed and documents the intent. "If it can be" means every member and base gets a
+       constexpr initialization; a member whose default constructor is not constexpr makes the defaulted constructor
+       non-constexpr, and the class is then not a literal type (unless another constexpr constructor exists).
+    -- Member initialization in a constexpr constructor:
+           -- Before C++20: EVERY member had to be initialized (member initializer list or default member initializer).
+              "constexpr S() {}" with an uninitialized int member was an error ("must be initialized by mem-initializer").
+           -- C++20: a member may be left uninitialized, as long as it is assigned before anything reads it during constant
+              evaluation ("accessing uninitialized member" otherwise). A constexpr OBJECT still needs every member initialized.
     -- Constexpr is part of the interface of the class, and removing it later will break callers who are calling the function in a constant context.
     -- Constexpr members may be needed with non-constexpr/non-const objects.
     -- When a constexpr function is evaluating in a compile-time context, only constexpr functions can be called.
     -- Constexpr member functions may be const or non-const.
-    
+       (constexpr member functions were implicitly const in C++11; since C++14 they are not. See Section 3.)
+    -- A constexpr object is implicitly const, so only const member functions can be called on it.
+    -- If a member function is defined outside the class with constexpr, its declaration inside the class must also say
+       constexpr (otherwise: "redeclaration differs in 'constexpr' from previous declaration").
+    -- static member functions can be constexpr (Class::fn() usable in constant expressions).
+    -- Member function chaining through *this works at compile-time (C++14).
     Constexpr non-const member functions can change data members.
         -- A non-const member function can modify members of non-const objects.
         -- A constexpr member function can be called in either runtime contexts or compile-time contexts.
-    
     -- Constexpr functions that return const references (or pointers).
         constexpr const int& getX() const { return m_x; }
-
     -- A member function that returned a const pointer to const instead might look something like this.
         constexpr const int* const getXPtr() const { return &m_x; }
-
-    
-
-
-
+       Note: the second const (top-level const on the returned pointer VALUE) is ignored by the compiler; -Wextra warns
+       "type qualifiers ignored on function return type". Write: constexpr const int* getXPtr() const { return &m_x; }
+    Class templates and constexpr
+        -- Before C++23, if a constexpr member function of a class template cannot be constexpr for a particular template
+           argument (e.g. Wrapper<std::string>::get() copies a std::string in C++17), it is silently treated as non-constexpr
+           for that type. There is no error until that call is used where a constant expression is required.
+           (C++23 P2448 made "constexpr that can never be constant-evaluated" legal for all functions.)
+    consteval constructors (C++20)
+        -- A consteval constructor is an immediate function: every construction must be a constant expression.
+        -- The OBJECT does not have to be constexpr. It can be an ordinary runtime variable; only the constructor call runs
+           at compile-time. Combined with throw, invalid arguments become compile errors:
+               class Percent
+               {
+                   int m_value{};
+               public:
+                   consteval Percent(int v) : m_value{ v } { if (v < 0 || v > 100) throw std::out_of_range{ "bad" }; }
+                   constexpr int get() const { return m_value; }
+               };
+               Percent tax{ 18 };          // OK, ordinary object
+               // Percent bad{ 150 };      // compile ERROR
+               // Percent p{ userInput };  // compile ERROR: argument is not a constant expression
+        -- std::format uses this technique (C++20) to check format strings at compile-time.
+    mutable members and constexpr objects
+        -- Reading a mutable member of a constexpr object is NOT a constant expression ("mutable 'Cache::hits' is not usable
+           in a constant expression"), because it may change at runtime. Its other members can be read normally.
+        -- A mutable member of an object created INSIDE the constant evaluation can be read and modified (its whole lifetime
+           is inside the evaluation). g++ 11 wrongly rejects this; GCC 14 accepts it.
+    static constexpr data member of the class's own type
+        -- Inside its own definition the class is incomplete, so "static constexpr Point origin{ 0, 0 };" inside struct Point
+           is an error ("has incomplete type").
+        -- Fix (C++17): declare it inside the class, define it after the class:
+               struct Point { int x{}, y{}; static const Point origin; };
+               inline constexpr Point Point::origin{ 0, 0 };
+        -- (Other static constexpr members, and why they are implicitly inline since C++17: Chapter 15, Section 6.)
+    Operators, copies and virtual functions
+        -- Overloaded operators can be constexpr (Chapter 21). Defaulted comparisons (C++20: operator== and operator<=> = default)
+           are constexpr automatically when possible.
+        -- User-defined literals can be constexpr: constexpr Meters operator""_km(long double km) { return Meters{ km * 1000 }; }
+        -- Implicit copy/move constructors and assignment operators are constexpr when possible: constexpr objects can be copied
+           into other constexpr objects, and objects created during constant evaluation can be assigned.
+        -- C++20: virtual functions can be constexpr and virtual dispatch works at compile-time. A constexpr function may
+           override a non-constexpr one and vice versa. (g++ 11 has a bug with "constexpr virtual ~Base() = default;"; GCC 12+
+           accepts it.)
         
