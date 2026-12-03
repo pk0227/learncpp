@@ -151,12 +151,35 @@ A non-type parameter can be any of the following types:
 6. **`std::nullptr_t`**
 7. A **floating-point type** *(since C++20)*
 
+> [!NOTE]
+> **Precise notes** (full rules and examples: [Chapter 11, Section 11.6](../11_Function_Overloading_and_Function_Templates/Readme.md#116--non-type-template-parameters-nttp)):
+> - Item 5 is really *a pointer to **member*** (data or function); there are no references to members.
+> - Pointers/references may point to any object or function with **static storage duration**, not only class objects.
+> - **C++20** adds structural class types (all members public and not `mutable`), e.g. `template <Dims D> struct Grid`.
+> - **C++17** allows `auto` non-type parameters: `template <typename T, auto N> struct Buffer`.
+
 > [!IMPORTANT]
 > Non-type template arguments **must be constant expressions (`constexpr`)**. Non-const runtime variables cannot be passed as non-type template arguments because template instantiation occurs strictly at compile time:
 > ```cpp
 > int size{ 6 };
 > StaticArray<double, size> arr; // COMPILE ERROR: 'size' is not usable in a constant expression!
 > ```
+
+- **No narrowing** is applied either: `Small<int, 300>` for an `unsigned char` parameter gives *"narrowing conversion of '300'"*.
+- Inside the template, the **parameter** is a constant: it can size member arrays, appear in `static_assert(Size > 0, "...")`, and initialize `static constexpr` members.
+- Member functions of class templates can be `constexpr`, so objects of class templates can be created and used at compile-time ([Chapter 14, Section 15](../14_Introduction_to_classes/Readme.md#class-templates-and-constexpr)). Before C++23, a `constexpr` member that cannot be `constexpr` for some `T` is silently non-`constexpr` for that `T`.
+
+```cpp
+template <typename T, int Size>
+class StaticArray
+{
+    static_assert(Size > 0, "StaticArray: Size must be positive");
+    T m_data[Size]{};
+public:
+    static constexpr int capacity{ Size };
+    constexpr T& operator[](int i) { return m_data[i]; }
+};
+```
 
 ### Why Use Non-Type Template Parameters?
 - **Zero dynamic memory overhead**: Allows fixed-size buffer allocations on the stack (as used by `std::array<T, N>`).
@@ -181,6 +204,7 @@ FixedBuffer<>           b3; // T = int (default), size = 10 (default)
 
 > [!NOTE]
 > If all template parameters provide default values, an empty pair of angle brackets (`<>`) must be provided when instantiating the class template (e.g. `FixedBuffer<>`), unless Class Template Argument Deduction (CTAD) is used.
+> Example: `FixedBuffer<> b3;` works in every standard; since C++17, `FixedBuffer b3;` also works because CTAD uses the default template arguments (C++14: *"missing template arguments before 'b3'"*).
 
 ### Class Template Argument Deduction (CTAD) and Deduction Guides (C++17)
 
@@ -201,6 +225,7 @@ Pair(T, U) -> Pair<T, U>; // Explicit deduction guide syntax
 ### 📁 Code Examples for Section 2
 - [`26_2_Template_non-type_parameters/1_static_array.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/26_Templates_and_Classes/26_2_Template_non-type_parameters/1_static_array.cpp): Implements a stack-allocated fixed array using a non-type parameter `template <typename T, int size> class StaticArray`, demonstrating bounds, constexpr requirements, and stack memory layout.
 - [`26_2_Template_non-type_parameters/2_template_default_arguments_and_ctad.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/26_Templates_and_Classes/26_2_Template_non-type_parameters/2_template_default_arguments_and_ctad.cpp): Demonstrates template default arguments for type/non-type parameters, empty angle brackets instantiation (`FixedBuffer<>`), and C++17 Class Template Argument Deduction (CTAD) with custom deduction guides.
+- [`26_2_Template_non-type_parameters/3_constexpr_and_class_templates.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/26_Templates_and_Classes/26_2_Template_non-type_parameters/3_constexpr_and_class_templates.cpp): A `StaticArray` whose non-type parameter sizes the array, feeds `static_assert` and a `static constexpr` member; the class used inside a constexpr function; C++17 `auto` and C++20 class-type (`Dims`) parameters; CTAD with default arguments; and the errors for a runtime argument, a narrowing argument and `Size == 0`.
 
 ---
 
@@ -253,6 +278,7 @@ Key rules:
 
 ### One Definition Rule (ODR) and Deleting Specializations
 - **ODR in Headers**: Full template specializations are **not implicitly inline**. If you define a specialization in a header file included by multiple translation units, mark it `inline` to prevent multiple-definition linker errors:
+- A **`constexpr`** full specialization is implicitly inline (`constexpr` implies `inline`), so it is header-safe as written: `template <> constexpr double zero<double>() { return 0.0; }`.
   ```cpp
   template <>
   inline void printStorage<double>(const double& value) { /* ... */ }
@@ -342,6 +368,7 @@ void Storage<double>::print() const {
 - [`26_4_Class_template_specialization/1_class_template_specialization.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/26_Templates_and_Classes/26_4_Class_template_specialization/1_class_template_specialization.cpp): Demonstrates basic class template specialization for `Storage<double>`.
 - [`26_4_Class_template_specialization/2_class_template_specialization_for_bool.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/26_Templates_and_Classes/26_4_Class_template_specialization/2_class_template_specialization_for_bool.cpp): Demonstrates the `Storage8<bool>` bitset optimization compressing 8 boolean flags into a single byte via bitwise masks.
 - [`26_4_Class_template_specialization/3_specializing_member_function.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/26_Templates_and_Classes/26_4_Class_template_specialization/3_specializing_member_function.cpp): Demonstrates specializing a single member function (`Storage<double>::print()`) while leaving the rest of the generic class template unchanged.
+- [`26_4_Class_template_specialization/4_constexpr_specializations_and_if_constexpr.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/26_Templates_and_Classes/26_4_Class_template_specialization/4_constexpr_specializations_and_if_constexpr.cpp): A header-safe `constexpr` full specialization, a pointer partial specialization with `static constexpr` members used as a type trait, a fully `constexpr` `Storage8<bool>` (8 bools in 1 byte, checked with `static_assert`), and `if constexpr` replacing a small specialization.
 
 ---
 
@@ -464,6 +491,11 @@ public:
     Storage(T val) : m_value{ val } {}
 };
 ```
+
+**Compile-time alternatives:**
+- **C++20 requires-clause**: `template <typename T> requires (!std::is_pointer_v<T>) class Storage { ... };` rejects the type at the point of use (*"template constraint failure"*).
+- **`if constexpr`** (C++17) inside one template can replace a small specialization when only a few lines differ; keep a specialization when the whole class layout differs (e.g. `Storage8<bool>`). See [F_Constexpr_functions, Section 5](../F_Constexpr_functions/Readme.md#5--if-constexpr-c17).
+- Specializations can expose `static constexpr` members, which makes them compile-time **type traits**: `template <typename T> struct Kind<T*> { static constexpr bool isPointer{ true }; };`
 
 Any attempt to instantiate `Storage<int*>` or `Storage<std::nullptr_t>` immediately halts compilation with an informative, user-friendly error message.
 

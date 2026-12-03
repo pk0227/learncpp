@@ -227,6 +227,7 @@
         -- It won’t work for arrays with other element types (e.g., double).
 
         -- In C++20, a non-type template parameter can use auto to deduce its type from the argument.
+           ⚠️ Correction: template <auto N> is C++17, not C++20 (Chapter 11, Section 11.6).
         -- This simplifies writing function templates for std::array, avoiding the need to explicitly specify std::size_t.
                 template <typename T, auto N> // now using auto to deduce type of N
     
@@ -253,11 +254,16 @@
 
         Key point:
             -- static_assert(std::size(arr) > 3) won’t compile pre-C++23; use the template parameter N for compile-time checks.
+               (Verified: GCC 14 accepts it in every language mode because P2280 is applied as a defect fix; g++ 11 rejects it.
+                The template parameter N works on every compiler.)
 
     Returning std::array from functions
         -- Passing a std::array to a function is simple: pass by (const) reference.
         -- Returning a std::array by value makes a copy (or moves elements if they are move-capable). 
            Unlike std::vector, std::array itself is not moveable as a whole.
+           ⚠️ Precision: std::array IS movable, but moving it moves each element one by one (O(n)); it owns no heap buffer
+           whose pointer could simply be handed over, unlike std::vector (O(1) move). Verified with a type that prints
+           "move" for each of its 3 elements.
 
         Two conventional options for returning std::array:
             -- Return by value – simple, elements may be moved if possible.
@@ -528,6 +534,9 @@
         -- constexpr arrays can be used in compile-time contexts.
                 constexpr int squares[5]{ 1, 4, 9, 16, 25 };
                 const int primes[5]{ 2, 3, 5, 7, 11 };
+        -- The length of a C-style array is a compile-time constant too: std::size(squares) (C++17) and std::ssize(squares)
+           (C++20) are constant expressions, so static_assert(std::size(squares) == 5); works.
+        -- After decay to a pointer, the length is gone: sizeof(ptr) is the size of a pointer, not of the array (Section 8).
 
     sizeof with C-style arrays
         -- sizeof(array) returns the total size in bytes of the array.
@@ -861,6 +870,11 @@
     Two ways to define:
         -- const char name[]{ "Alex" }; → creates a new const array copy of "Alex".
         -- const char* const color{ "Orange" }; → pointer to string literal in read-only memory.
+    constexpr versions:
+        -- constexpr char name[]{ "Alex" };            → compile-time array copy (sizeof(name) == 5)
+        -- constexpr const char* color{ "Orange" };    → constexpr POINTER to the literal. constexpr applies to the pointer
+           itself (top-level), so the const before char is still needed for the characters (Chapter 12, Constexpr pointers).
+        -- constexpr std::string_view color{ "Orange" }; → recommended (see Best practice below).
     
     Memory differences:
         -- Case 1 makes a duplicate copy of the literal.
@@ -1124,6 +1138,8 @@
         -- Pre-C++23: operator[] supports only one index
         -- Use operator() for multidimensional indexing
         -- C++23 allows operator[](row, col)
+           (multi-argument operator[] needs GCC 12+; g++ 11 rejects it with "must have exactly one argument".
+            It can be constexpr like any member function: constexpr T& operator[](std::size_t r, std::size_t c).)
 
     Output and Behavior
         -- The flattened view supports:
@@ -1145,6 +1161,10 @@
             view[row, col];
         -- Dimensions are called extents
             view.extents().extent(0);
+        -- Extents can also be STATIC (part of the type): std::mdspan<int, std::extents<std::size_t, 3, 4>>. The dimensions
+           are then compile-time constants (extents_type::static_extent(1) == 4), like the template parameters of Array2d.
+        -- Note: the <mdspan> header is not available in g++ 11 or the g++-14 build used here, so mdspan examples in this
+           chapter could not be compiled locally.
     
     Future Direction: std::mdarray (C++26)
         -- Owning multidimensional container

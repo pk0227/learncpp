@@ -602,6 +602,10 @@ Key rules for `noexcept`:
   void swap(T& a, T& b) noexcept(std::is_nothrow_move_constructible_v<T>);
   ```
   `noexcept(true)` means non-throwing; `noexcept(false)` means potentially throwing.
+- To **enforce** that a type's move constructor is `noexcept` (so `std::vector` moves instead of copies, [Section 10](#10--stdmove_if_noexcept)), check it at compile-time:
+  ```cpp
+  static_assert(std::is_nothrow_move_constructible_v<Widget>, "Widget move ctor must be noexcept");
+  ```
 
 ### Which Functions Are Implicitly Non-Throwing?
 - **Destructors**: Implicitly non-throwing by default.
@@ -630,6 +634,12 @@ constexpr bool b4{ noexcept(goo()) }; // true: goo() is explicitly noexcept(true
 constexpr bool b5{ noexcept(S{}) };   // true: struct default constructor is noexcept by default
 ```
 The `noexcept` operator is used to conditionally execute code depending on whether operations can throw, enabling higher-level exception safety guarantees.
+
+> [!IMPORTANT]
+> **Precisely:** `noexcept(expr)` looks only at **declarations**, never at function bodies. `b2` is false because `foo()` is not *declared* `noexcept` (not because its body throws); `boo()` has an empty body and is still false. The operand is **not evaluated**: `noexcept(bump())` never calls `bump()`. `noexcept(expr)` is itself a constant expression ([Chapter 5](../5_Constants_and_Strings/Readme.md#evaluation-timing)).
+
+> [!WARNING]
+> **`constexpr` does not imply `noexcept`**: for `constexpr int square(int);`, `noexcept(square(2))` is `false`. A `constexpr` function may still throw when it runs at runtime; add `noexcept` explicitly if it cannot.
 
 ### The Four Exception Safety Guarantees
 An exception safety guarantee is a contractual guideline defining how functions or classes behave when an exception occurs:
@@ -693,8 +703,21 @@ void (*p3)() = nonThrowing;                  // OK: implicit conversion from non
   - Unused by the C++ Standard Library.
 - **Standard History**: Deprecated in **C++11**, and all dynamic exception specifications (including `throw()`, `throw(T)`, and `throw(...)`) were **fully removed from the language in C++17**. The `noexcept` specifier is their complete modern replacement.
 
+### Exceptions and `constexpr`
+Details: [F_Constexpr_functions, Section 7](../F_Constexpr_functions/Readme.md#7--compile-time-validation-with-throw).
+- A `throw`-expression may appear in a `constexpr` function. If it is **not evaluated**, the call can still be a constant expression. If it **is** evaluated during constant evaluation, the call is not a constant expression, so a bad **constant** argument becomes a compile error, while runtime calls throw normally:
+  ```cpp
+  constexpr int checkedPercent(int v) { if (v < 0 || v > 100) throw std::out_of_range{ "..." }; return v; }
+  static_assert(checkedPercent(80) == 80);    // OK
+  // static_assert(checkedPercent(150) == 0); // compile ERROR
+  ```
+- `try`/`catch` blocks (and function-try-blocks) are allowed in `constexpr` functions since **C++20**, as long as nothing is thrown during constant evaluation. Their `catch` handlers can only run at runtime.
+- Throwing **and** catching an exception during constant evaluation is **C++26** (P3068). GCC 14 does not support it yet.
+- `consteval` constructors + `throw` give values validated at compile-time ([Chapter 14, Section 15](../14_Introduction_to_classes/Readme.md#consteval-constructors-c20)).
+
 ### 📁 Code Examples for Section 9
 - [`27_8_Exception_specifications_n_noexcept/1_noexcept_example.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/27_Exceptions/27_8_Exception_specifications_n_noexcept/1_noexcept_example.cpp): Demonstrates the `noexcept` specifier, compile-time evaluation via the `noexcept()` operator, and the termination behavior when an exception exits a `noexcept` function.
+- [`27_8_Exception_specifications_n_noexcept/2_noexcept_and_constexpr.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/27_Exceptions/27_8_Exception_specifications_n_noexcept/2_noexcept_and_constexpr.cpp): The `noexcept` operator as an unevaluated compile-time check (`g_calls` stays 0), declarations-only behavior, `constexpr` vs `noexcept`, conditional `noexcept` with traits, `static_assert` enforcing a `noexcept` move constructor, and exceptions in `constexpr` code (`throw` validation, C++20 `try`/`catch`, a `consteval` `Port`).
 
 ---
 

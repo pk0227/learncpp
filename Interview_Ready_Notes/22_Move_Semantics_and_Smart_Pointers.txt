@@ -287,9 +287,8 @@
             auto sptr = std::make_shared<int>(5);
             std::weak_ptr<int> wptr{sptr};  // Observe, don't own
 
-            if (!wptr.expired()) {          // Check validity
-                auto locked = wptr.lock();  // Convert to shared_ptr
-                // Use locked
+            if (auto locked = wptr.lock()) { // lock() gives null shared_ptr if expired
+                // Use locked (owner while in scope; no expired()/lock() race)
             }
 
         ❌ Cannot use weak_ptr directly (no operator->).
@@ -307,9 +306,45 @@
         ✅ Return unique_ptr by value (convert to shared_ptr if needed).
         ✅ Pass unique_ptr by value (transfer), or raw pointer (use).
         ✅ Use weak_ptr to break circular dependencies.
-        ✅ Check weak_ptr.expired() before lock().
+        ✅ Use if (auto sp = weak.lock()) instead of expired() then lock() (race in threaded code).
         ✅ Follow Rule of Five if managing resources.
         ❌ Don't dynamically allocate smart pointers.
         ❌ Don't use moved-from object values (valid but unspecified).
         ❌ Don't create multiple shared_ptrs from same raw pointer.
         ❌ Don't use std::swap in move ctor/assignment.
+
+    🔹 9 — CONSTEXPR, MOVE SEMANTICS AND SMART POINTERS
+    -------------------------------------------------------------
+        Utilities:
+            • std::move, std::forward, std::move_if_noexcept: constexpr + noexcept since C++14 (just casts).
+            • std::swap, std::exchange: constexpr since C++20 (not C++17).
+
+        constexpr Rule of Five (C++20):
+            • Move ctor/assignment can be constexpr; defaulted ones are constexpr when possible.
+            • A heap-owning class can be fully constexpr (constexpr new/delete + constexpr destructor),
+              if all memory is freed before the constant evaluation ends.
+              constexpr Buffer(Buffer&& o) noexcept
+                  : m_data{ std::exchange(o.m_data, nullptr) }, m_size{ std::exchange(o.m_size, 0) } {}
+            • static_assert(testMove()) catches move bugs as compile errors:
+                - source not nulled        → "deallocation of already deallocated storage"
+                - old buffer not deleted   → "allocated storage has not been deallocated"
+                - use after move (null)    → "dereferencing a null pointer"
+            • std::move on a const object copies, also at compile time (counter test: copies == 1).
+
+        constexpr std::unique_ptr (C++23, P2273, __cpp_lib_constexpr_memory >= 202202L):
+            ✅ make_unique, make_unique_for_overwrite, move, reset, release, get, *, ->, [] (T[]),
+               comparisons, constexpr custom deleters, unique_ptr<Base> owning Derived (constexpr virtual).
+            ✅ constexpr std::unique_ptr<int> p{};                       // null: OK
+            ❌ constexpr std::unique_ptr<int> p{ std::make_unique<int>(1) }; // memory outlives evaluation
+            ❌ release() without delete → compile-time leak error.
+            • GCC 12+ with -std=c++23; g++ 11: "non-literal type".
+
+        std::shared_ptr / std::weak_ptr:
+            ❌ Not literal types up to C++23: constexpr std::shared_ptr<int> p{}; is an error, even null.
+            ✅ constinit std::shared_ptr<T> g{}; / constinit std::weak_ptr<T> g{}; / constinit std::unique_ptr<T> g{};
+               (C++20: default/nullptr ctors are constexpr; constinit does not need a literal type).
+            • C++26: P3037R6 makes shared_ptr/weak_ptr/make_shared constexpr (__cpp_lib_constexpr_memory >= 202506L);
+              not in GCC 14.
+
+        Interview one-liner: "unique_ptr is constexpr in C++23, shared_ptr only in C++26; empty smart pointers
+        can be constinit since C++20."

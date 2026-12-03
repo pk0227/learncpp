@@ -39,13 +39,22 @@
         Valid Types:
             • Integral types
             • Enumerations
-            • Pointer/reference to class object
+            • Pointer/reference to object (static storage)
             • Pointer/reference to function
-            • Pointer/reference to member function
+            • Pointer to member (data or function) — no references to members
             • std::nullptr_t
             • Floating point (C++20+)
+            • Structural class types (C++20+); auto NTTP (C++17)
 
         ⚠️ Must be constexpr.
+          (Arguments must be constant expressions, no narrowing; inside the template the parameter is a
+           constant: array size, static_assert, static constexpr members.)
+        constexpr & class templates:
+            • constexpr member functions → class template objects usable at compile-time.
+            • CTAD (C++17) uses default template args: FixedBuffer b; == FixedBuffer<int,10>.
+            • constexpr full specialization is implicitly inline (plain full specialization is NOT).
+            • Specializations with static constexpr members = compile-time type traits.
+            • if constexpr can replace small specializations; C++20 requires-clause can replace static_assert.
 
     🔹 3 — FUNCTION TEMPLATE SPECIALIZATION
     -------------------------------------------------------------

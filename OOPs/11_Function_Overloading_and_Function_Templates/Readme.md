@@ -267,6 +267,15 @@ max(2.5, 3.7); // Deduces T = double
    std::string s { "hello" };
    // addOne(s); // COMPILE ERROR: std::string + 1 is not defined!
    ```
+   **Fix (C++17): `if constexpr`.** The branch that is not taken for a given `T` is discarded and not instantiated, so it may use operations `T` does not support ([F_Constexpr_functions, Section 5](../F_Constexpr_functions/Readme.md#5--if-constexpr-c17)):
+   ```cpp
+   template <typename T>
+   T addOne(T x)
+   {
+       if constexpr (std::is_arithmetic_v<T>) return x + 1;
+       else                                   return x + "1";   // only instantiated for string-like T
+   }
+   ```
 2. **Semantics may be flawed**: Calling a template with raw pointers may compile (e.g. `max("apple", "banana")`), but compare memory addresses rather than string contents.
 3. **Static local variables are NOT shared**:
    ```cpp
@@ -278,6 +287,7 @@ max(2.5, 3.7); // Deduces T = double
    }
    ```
    Each distinct specialization (`counter<int>()`, `counter<double>()`) has its own independent `count` variable!
+4. **Function templates can be `constexpr`**: `template <typename T> constexpr T sq(T x) { return x * x; }` works at compile-time for every `T` that supports it. Before C++23, an instantiation that cannot be `constexpr` is silently non-`constexpr` ([Chapter 14, Section 15](../14_Introduction_to_classes/Readme.md#class-templates-and-constexpr)).
 
 ### Deleted Function Specializations (`= delete`)
 To forbid calling a function template with a specific type, specialize the template and mark it as deleted:
@@ -300,6 +310,7 @@ const char* addOne(const char*) = delete;
 - [`11_4_Function_templates/9_template_specialization_delete_function.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/11_Function_Overloading_and_Function_Templates/11_4_Function_templates/9_template_specialization_delete_function.cpp): Demonstrates deleting specific template specializations using `= delete` to forbid unwanted types.
 - [`11_4_Function_templates/10_function_templates_n_default_arguments_for_non-template_parameters.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/11_Function_Overloading_and_Function_Templates/11_4_Function_templates/10_function_templates_n_default_arguments_for_non-template_parameters.cpp): Demonstrates default arguments on non-template parameters within function templates.
 - [`11_4_Function_templates/11_function_templates_with_modifiable_static_local_variables.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/11_Function_Overloading_and_Function_Templates/11_4_Function_templates/11_function_templates_with_modifiable_static_local_variables.cpp): Demonstrates that each instantiated specialization has an independent static local variable.
+- [`11_4_Function_templates/12_if_constexpr_fixes_instantiation_errors.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/11_Function_Overloading_and_Function_Templates/11_4_Function_templates/12_if_constexpr_fixes_instantiation_errors.cpp): `if constexpr` with `std::is_arithmetic_v<T>` lets `addOne()` work for numbers and `std::string`; an NTTP-driven `if constexpr` / `else if constexpr` chain.
 
 ---
 
@@ -399,6 +410,30 @@ In modern C++, an NTTP can be:
 7. A pointer or reference to a member function
 8. A literal class type (structural type with public constexpr members — **since C++20**)
 
+> [!IMPORTANT]
+> **Precise notes on this list:**
+> - **5/6**: the object must have **static storage duration** (global, static local, static member): its address is a constant. The address of a local variable is not (*"no matching function for call to 'readRef<local>()'"*).
+> - **7**: correctly *a pointer to **member*** (data member or member function). There are no references to members.
+> - **8**: "public constexpr members" is wrong. A **structural** class type is a literal type whose base classes and non-static data members are all **public** and **not `mutable`**, with structural member types (members are not `constexpr`). A private or `mutable` member gives *"'P' is not a valid type for a template non-type parameter because it is not structural"*. Literal types: [Chapter 14, Section 15](../14_Introduction_to_classes/Readme.md#15-constexpr-aggregates-and-classes).
+> - **4**: before C++20, *"'double' is not a valid type for a template non-type parameter"*.
+
+### Strings as Template Arguments (C++20)
+A string literal cannot be a template argument (`f<"hi">()` fails). Pass a `static constexpr` char array, or (C++20) a small structural class constructed from the literal:
+
+```cpp
+template <std::size_t N>
+struct FixedString
+{
+    char data[N]{};                                    // public: structural
+    constexpr FixedString(const char (&text)[N]) { std::copy_n(text, N, data); }
+};
+
+template <FixedString Name>        // CTAD deduces N from the literal
+void greet() { std::cout << "Hello, " << Name.data << '\n'; }
+
+greet<"world">();                  // a string as a template argument
+```
+
 ### Common Uses of Non-Type Template Parameters
 - Compile-time container sizing: `std::bitset<8>` or `std::array<int, 5>`.
 - Static assertions and compile-time unrolling.
@@ -409,6 +444,14 @@ Only certain constexpr conversions are allowed for NTTP arguments:
 - Integral conversions (e.g. `char` $\rightarrow$ `long`).
 - User-defined conversions to integral types.
 - Lvalue-to-rvalue conversions.
+
+**Precisely**, the argument must be a **converted constant expression**:
+- It must be a constant expression: a runtime variable is rejected (`f<n>()` with `int n` fails).
+- **Narrowing conversions are never applied**: `int` → `char` only if the value fits (`f<65>()` is OK, `f<300>()` fails for a `char` parameter), and `f<-1>()` fails for an `unsigned` parameter.
+- User-defined conversions must be `constexpr`; array-to-pointer, function-to-pointer, qualification and null pointer conversions are also allowed.
+
+> [!TIP]
+> `static_assert(N > 0, "...")` inside the template validates the argument at compile-time when the template is instantiated.
 
 > [!WARNING]
 > Because conversions between integral types are permitted for non-type arguments, overloaded function templates differing only by NTTP type (e.g. `template <int N>` vs `template <char C>`) will generate ambiguous call errors when passed integer or character literals (`print<5>()`).
@@ -425,14 +468,35 @@ void printValue()
 printValue<42>();  // Deduced as int 42
 printValue<'A'>(); // Deduced as char 'A'
 ```
+The deduced type is exactly the argument's type: `decltype(N)` is `char` for `'A'` and `int` for `65`.
+
+### Constexpr Variable Templates and Template Metaprogramming
+- **Variable templates** (C++14) define a family of variables, usually `constexpr`:
+  ```cpp
+  template <typename T>
+  constexpr T pi{ static_cast<T>(3.14159265358979L) };   // pi<int> == 3, pi<double> == 3.14159...
+  ```
+- The standard library's `_v` helpers (`std::is_same_v<A, B>`, `std::is_arithmetic_v<T>`) are `inline constexpr` variable templates (C++17), equal to the older `::value` members.
+- Before C++14, compile-time computation was written as **template metaprogramming**: recursive class templates whose specialization is the base case:
+  ```cpp
+  template <int N> struct Factorial { static constexpr int value{ N * Factorial<N - 1>::value }; };
+  template <>      struct Factorial<0> { static constexpr int value{ 1 }; };
+  static_assert(Factorial<5>::value == 120);
+  ```
+
+> [!TIP]
+> A `constexpr` function (a loop in `constexpr int factorial(int n)`) gives the same compile-time result, is easier to read and debug, and can also run at runtime. Prefer `constexpr` functions; template metaprogramming is still needed to compute **types**.
 
 ### 📁 Code Examples for Section 11.6
 - [`11_6_Non-type_template_parameters/1_non-type_template_parameters.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/11_Function_Overloading_and_Function_Templates/11_6_Non-type_template_parameters/1_non-type_template_parameters.cpp): Demonstrates non-type template parameters and `std::bitset`.
 - [`11_6_Non-type_template_parameters/2_our_own_non-type_template_parameters.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/11_Function_Overloading_and_Function_Templates/11_6_Non-type_template_parameters/2_our_own_non-type_template_parameters.cpp): Demonstrates writing custom function templates taking non-type template parameters.
-- [`11_6_Non-type_template_parameters/3_non-type_template_parameters_use.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/11_Function_Overloading_and_Function_Templates/11_6_Non-type_template_parameters/3_non-type_template_parameters_use.cpp): Demonstrates practical use of non-type template parameters for compile-time loops.
+- [`11_6_Non-type_template_parameters/3_non-type_template_parameters_use.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/11_Function_Overloading_and_Function_Templates/11_6_Non-type_template_parameters/3_non-type_template_parameters_use.cpp): Demonstrates a C++20 `double` NTTP validated with `static_assert(D >= 0.0)` and an `if constexpr` branch on the template argument (`std::sqrt` itself is not `constexpr` until C++26).
 - [`11_6_Non-type_template_parameters/4_Implicit_conversions_for_non-type_template_arguments.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/11_Function_Overloading_and_Function_Templates/11_6_Non-type_template_parameters/4_Implicit_conversions_for_non-type_template_arguments.cpp): Demonstrates permitted constexpr conversions for non-type template arguments.
 - [`11_6_Non-type_template_parameters/5_Implicit_conversions_non-type_template_arguments_ambiguity.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/11_Function_Overloading_and_Function_Templates/11_6_Non-type_template_parameters/5_Implicit_conversions_non-type_template_arguments_ambiguity.cpp): Demonstrates ambiguity arising from convertible non-type template arguments.
 - [`11_6_Non-type_template_parameters/6_type_deduction_non-type_template_parameters.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/11_Function_Overloading_and_Function_Templates/11_6_Non-type_template_parameters/6_type_deduction_non-type_template_parameters.cpp): Demonstrates C++17 `template <auto N>` type deduction for non-type template parameters.
+- [`11_6_Non-type_template_parameters/7_nttp_rules_and_allowed_arguments.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/11_Function_Overloading_and_Function_Templates/11_6_Non-type_template_parameters/7_nttp_rules_and_allowed_arguments.cpp): Every NTTP kind (char, unsigned, `double`, pointer/reference to a static object, pointers to data and function members, `nullptr_t`, a static char array) and every rejected argument: narrowing values, a local's address, a string literal, a runtime variable, and a failing `static_assert`.
+- [`11_6_Non-type_template_parameters/8_class_type_nttp_and_fixed_string.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/11_Function_Overloading_and_Function_Templates/11_6_Non-type_template_parameters/8_class_type_nttp_and_fixed_string.cpp): C++20 structural class NTTPs (`Point`), a rejected class with a private member, and a `FixedString` that lets `greet<"world">()` take a string as a template argument.
+- [`11_6_Non-type_template_parameters/9_constexpr_variable_templates_and_tmp.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/11_Function_Overloading_and_Function_Templates/11_6_Non-type_template_parameters/9_constexpr_variable_templates_and_tmp.cpp): A `pi<T>` variable template, `std::is_same_v`, and a template-metaprogramming `Factorial<N>` compared with the equivalent `constexpr` function.
 
 ---
 

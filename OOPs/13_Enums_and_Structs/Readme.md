@@ -52,6 +52,7 @@ enum Color
 ### Key Properties of Unscoped Enumerations
 - **Full definition required**: As program-defined types, enums must be fully defined before use.
 - **Implicitly `constexpr`**: All enumerator values are compile-time constants.
+  - Precisely: an enumerator is a **constant expression** (usable as a `case` label, array bound, template argument, or in `static_assert`), but it is **not a variable**: it has no address (`&red` is an error: *"lvalue required as unary '&' operand"*). A **variable** of enum type can be `constexpr` like any other literal type: `constexpr Color c{ red };`
 - **Distinct types**: Each enum is a distinct type in the type system.
 - **Pass by value**: Enums are small (integral-sized) and inexpensive to copy; they should be passed and returned by value.
 - **Bit flag usage**: Often used to name bit positions when working with `std::bitset`.
@@ -136,7 +137,7 @@ std::optional<Color> getColorFromString(const std::string& input)
 ```
 
 ### 📁 Code Examples for Section 13.2
-- [`13_2_converting_enumeration_to_n_from_string/1_enum_to_string.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/13_Enums_and_Structs/13_2_converting_enumeration_to_n_from_string/1_enum_to_string.cpp): Demonstrates converting enumeration values to string representations using a switch statement.
+- [`13_2_converting_enumeration_to_n_from_string/1_enum_to_string.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/13_Enums_and_Structs/13_2_converting_enumeration_to_n_from_string/1_enum_to_string.cpp): Demonstrates converting enumeration values to string representations using a switch statement, written as a `consteval` function (and why `constexpr` is the better choice for runtime values).
 - [`13_2_converting_enumeration_to_n_from_string/2_string_to_enum.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/13_Enums_and_Structs/13_2_converting_enumeration_to_n_from_string/2_string_to_enum.cpp): Demonstrates parsing string input to matching enumeration values using case-insensitive matching and `std::optional`.
 
 ---
@@ -205,10 +206,16 @@ enum class Fruit
    ```cpp
    int val { static_cast<int>(c) }; // Explicit cast required
    ```
+   Other ways to get the underlying value, all usable in constant expressions:
+   ```cpp
+   static_cast<std::underlying_type_t<Color>>(c)   // std::underlying_type_t since C++14 (std::underlying_type<E>::type since C++11)
+   std::to_underlying(c)                            // C++23, <utility>, constexpr (g++ 11 and 14 support it)
+   ```
 4. **Direct-List-Initialization from Integer (C++17)**:
    ```cpp
    Color c { 1 }; // Valid in C++17 without static_cast
    ```
+   This works for every enum with a **fixed underlying type**: all `enum class` types, and unscoped enums declared as `enum Level : int { ... }`. A plain unscoped enum without a fixed type still needs `static_cast`, and copy-list-initialization (`Color c = { 1 };`) is an error for every enum.
 5. **`using enum` Statement (C++20)**:
    ```cpp
    using enum Color; // Injects red, green, blue into current block
@@ -218,10 +225,22 @@ enum class Fruit
 > [!TIP]
 > **Best Practice**: Always favor **scoped enumerations (`enum class`)** over unscoped enumerations unless interfacing with legacy C APIs.
 
+### Enums in Constant Expressions
+- `static_cast` of an out-of-range value to an enum **without** a fixed underlying type is undefined behavior, so the standard rejects it in a constant expression. GCC 11 and 14 do **not** diagnose it: do not rely on the compiler. With a fixed underlying type, every value of that type is valid.
+- `constexpr` enum-to-string functions (`constexpr std::string_view getColorName(Color)`) work at compile-time **and** at runtime. `consteval` would forbid runtime calls (a `Color` read from the user could never be converted), so prefer `constexpr`.
+
+```cpp
+enum Color { red, green, blue, colorCount };
+int perColor[colorCount]{};                       // enumerator as an array bound
+template <Mode M> constexpr int cost();           // enum as a template parameter
+static_assert(colorName(green) == "green");      // constexpr enum-to-string
+```
+
 ### 📁 Code Examples for Section 13.4
 - [`13_4_Scoped_enumerations_enum_classes/1_need_of_scoped_enums.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/13_Enums_and_Structs/13_4_Scoped_enumerations_enum_classes/1_need_of_scoped_enums.cpp): Demonstrates why scoped enums (`enum class`) are needed to prevent cross-type comparisons and namespace collisions.
 - [`13_4_Scoped_enumerations_enum_classes/2_no_implicit_conversion.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/13_Enums_and_Structs/13_4_Scoped_enumerations_enum_classes/2_no_implicit_conversion.cpp): Demonstrates that scoped enums do not implicitly convert to integers and shows explicit conversion via `static_cast`.
 - [`13_4_Scoped_enumerations_enum_classes/3_using_enum.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/13_Enums_and_Structs/13_4_Scoped_enumerations_enum_classes/3_using_enum.cpp): Demonstrates C++20 `using enum` statement importing enumerators into local scope.
+- [`13_4_Scoped_enumerations_enum_classes/4_enums_in_constant_expressions.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/13_Enums_and_Structs/13_4_Scoped_enumerations_enum_classes/4_enums_in_constant_expressions.cpp): Enumerators as `case` labels, array bounds and template arguments; `constexpr` enum variables; `std::underlying_type_t` and C++23 `std::to_underlying`; C++17 list-initialization from `int` (fixed underlying type only); and the errors for a plain unscoped enum, copy-list-initialization, and `&red`.
 
 ---
 
@@ -264,6 +283,8 @@ Point3D p { .x = 10, .z = 30 }; // y is value-initialized to 0
 
 > [!WARNING]
 > **Declaration Order Rule**: Designated initializers **MUST** match the declaration order of the struct members. Initializing out of order (`Point3D p { .z = 30, .x = 10 };`) produces a compilation error in C++!
+
+**Constexpr aggregates:** an aggregate whose members are literal types is a literal type, so it can be a `constexpr` variable, with normal or designated initializers: `constexpr Point3D p{ .x = 1, .z = 3 };` ([Chapter 14, Section 15](../14_Introduction_to_classes/Readme.md#15-constexpr-aggregates-and-classes)).
 
 ### 📁 Code Examples for Section 13.5
 - [`13_5_Struct_aggregate_initialization/1_initializer_as_aggregate.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/13_Enums_and_Structs/13_5_Struct_aggregate_initialization/1_initializer_as_aggregate.cpp): Demonstrates aggregate initialization of structs using braced initializer lists.
@@ -360,10 +381,17 @@ Compilers align data members to word boundaries matching their natural size.
 > [!TIP]
 > Declare struct members in **descending order of size** (largest first) to minimize padding bytes and cache footprint.
 
+`sizeof`, `alignof` and `offsetof` are constant expressions, so `static_assert` can lock down a struct's layout. If someone reorders or adds members, the build fails instead of silently changing a file format or network message:
+```cpp
+struct Padded { char c; double d; int i; };       // 1 + 7 padding + 8 + 4 + 4 padding
+static_assert(sizeof(Padded) == 24 && offsetof(Padded, d) == 8);   // typical 64-bit platform
+```
+
 ### 📁 Code Examples for Section 13.8
 - [`13_8_Struct_miscellany/1_miscellany.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/13_Enums_and_Structs/13_8_Struct_miscellany/1_miscellany.cpp): Demonstrates member selection through pointers using operator `->`.
 - [`13_8_Struct_miscellany/2_miscellany.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/13_Enums_and_Structs/13_8_Struct_miscellany/2_miscellany.cpp): Demonstrates struct size, alignment requirements, and compiler padding bytes.
 - [`13_8_Struct_miscellany/3_miscellany.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/13_Enums_and_Structs/13_8_Struct_miscellany/3_miscellany.cpp): Demonstrates nested struct definitions and accessing nested members.
+- [`13_8_Struct_miscellany/4_constexpr_structs_and_layout_checks.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/13_Enums_and_Structs/13_8_Struct_miscellany/4_constexpr_structs_and_layout_checks.cpp): `constexpr` aggregates with designated initializers, a `constexpr` CTAD `Pair`, and `static_assert` on `sizeof`/`alignof`/`offsetof` comparing a padded struct (24 bytes) with a reordered one (16 bytes).
 
 ---
 

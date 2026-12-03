@@ -74,6 +74,13 @@
         constexpr by standard: C++17 non-const members; C++20 constexpr std::sort/accumulate
             → sort a table at compile-time. to_array<short>: no short literal suffix (short IS literal).
             • Workaround: Use template parameter N.
+        More constexpr facts:
+            • template <auto N> is C++17 (not C++20).
+            • std::array IS movable, but moves element by element (O(n)); vector move is O(1).
+            • C-style array: std::size/std::ssize are constant expressions; lost after decay.
+            • constexpr const char* p{"x"}: constexpr = pointer, const = chars.
+            • Multi-arg operator[] (C++23, GCC 12+) can be constexpr; mdspan static extents
+              (std::extents<size_t,3,4>) give compile-time dimensions.
 
     🔹 5 — PASSING & RETURNING
     -------------------------------------------------------------

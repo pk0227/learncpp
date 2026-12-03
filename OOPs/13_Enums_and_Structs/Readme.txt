@@ -24,6 +24,9 @@ Key Concepts:
     -- Enumerator: A specific named symbolic constant belonging to the enumeration (e.g. red, green, blue).
     -- Full Definition Required: Because enumerations are program-defined types, each enumeration must be fully defined before use (a forward declaration enum Color; is not sufficient in older C++, though C++11 allows forward declaration if an explicit underlying type is specified).
     -- Implicitly constexpr: Enumerators are compile-time constants (constexpr).
+       Precisely: an enumerator is a constant expression (usable as a case label, array bound, template argument, or in
+       static_assert), but it is not a variable: it has no address (&red is an error: "lvalue required as unary '&' operand").
+       A VARIABLE of enum type can be constexpr like any other literal type: constexpr Color c{ red };
     -- Distinct Types: Each enumerated type is a distinct type in the C++ type system.
     -- Pass and Return by Value: Because enumerations are small (integral-sized) and cheap to copy, they are typically passed and returned by value.
     -- Bit Flags: Enums are frequently used to define symbolic bit positions for use with std::bitset.
@@ -123,9 +126,20 @@ Key Properties of Scoped Enumerations:
        int val { static_cast<int>(c) };
        In C++20: static_cast<std::underlying_type_t<Color>>(c)
        In C++23: std::to_underlying(c)
+       ⚠️ Correction: std::underlying_type_t is available since C++14 (std::underlying_type<Color>::type since C++11), not C++20.
+       std::to_underlying (C++23, <utility>) is constexpr; feature-test macro __cpp_lib_to_underlying (g++ 11 and 14 support it).
     5. Direct-list-initialization from integer (since C++17):
        Color c { 1 }; // OK in C++17 (direct list-init from integral value without static_cast)
        // c = 1;     // COMPILE ERROR: copy assignment from int is still disallowed
+       Precisely: this works for every enum with a FIXED underlying type: all enum classes, and unscoped enums declared as
+       enum Level : int { ... }. A plain unscoped enum without a fixed type still needs static_cast, and copy-list-initialization
+       (Color c = { 1 };) is an error for every enum.
+    7. Enums in constant expressions:
+       -- static_cast of an out-of-range value to an enum WITHOUT a fixed underlying type is undefined behavior, so the standard
+          rejects it in a constant expression. GCC 11 and 14 do not diagnose it: do not rely on the compiler. With a fixed
+          underlying type, every value of that type is valid.
+       -- constexpr enum-to-string functions (constexpr std::string_view getColorName(Color)) work at compile-time and runtime.
+          consteval would forbid runtime calls (a Color read from the user could never be converted), so prefer constexpr.
     6. 'using enum' Statement (C++20):
        using enum Color; imports all enumerators of Color into the local scope, allowing unqualified access (red) within that block.
 
@@ -159,6 +173,8 @@ Designated Initializers (C++20):
     struct Point { int x{ 0 }; int y{ 0 }; int z{ 0 }; };
     Point p { .x = 10, .z = 30 }; // y is value-initialized to 0!
     CRITICAL RULE: Designated initializers MUST follow the exact declaration order of members in the struct; out-of-order initializers cause a compilation error.
+    constexpr aggregates: an aggregate whose members are literal types is a literal type, so it can be a constexpr variable,
+    with normal or designated initializers: constexpr Point p{ .x = 1, .z = 3 }; (Constexpr classes: Chapter 14, Section 15.)
 
 Assignment:
     Structs can be assigned using initializer lists or designated initializers:
@@ -214,6 +230,9 @@ Struct Size and Memory Alignment / Padding:
     -- CPU hardware accesses memory much faster when data types are aligned to memory addresses that are multiples of their size (e.g. 4-byte ints on 4-byte boundaries, 8-byte doubles on 8-byte boundaries).
     -- Compilers insert invisible padding bytes between members or at the end of the struct to satisfy alignment requirements.
     -- Best Practice: Declare struct members in decreasing order of size (e.g. 8-byte doubles first, then 4-byte ints, then 1-byte chars) to minimize padding overhead.
+    -- sizeof, alignof and offsetof are constant expressions, so static_assert can lock down a struct's layout:
+           static_assert(sizeof(Padded) == 24 && offsetof(Padded, d) == 8);
+       If someone reorders or adds members, the build fails instead of silently changing a file format or network message.
 
 
 13.9 -- Class Templates (Struct Templates)
@@ -300,6 +319,7 @@ Chapter folder: 13_Enums_and_Structs/
     1_need_of_scoped_enums.cpp
     2_no_implicit_conversion.cpp
     3_using_enum.cpp
+    4_enums_in_constant_expressions.cpp
 
 13_5_Struct_aggregate_initialization/
     1_initializer_as_aggregate.cpp
@@ -321,6 +341,7 @@ Chapter folder: 13_Enums_and_Structs/
     1_miscellany.cpp
     2_miscellany.cpp
     3_miscellany.cpp
+    4_constexpr_structs_and_layout_checks.cpp
 
 13_9_Class_templates/
     1_aggregate_types_need_templates.cpp

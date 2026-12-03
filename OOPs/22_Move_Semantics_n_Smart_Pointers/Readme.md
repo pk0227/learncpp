@@ -281,6 +281,31 @@ AutoPtr::AutoPtr(AutoPtr&& source) noexcept
 
 Since **C++17**, when an object is initialized from a **prvalue** (pure rvalue, such as a temporary or direct return value), the compiler is mandated to construct the object directly in place. This is called **guaranteed copy elision**. In C++17, neither the copy constructor nor the move constructor is called, even if they are deleted!
 
+### `constexpr` and Move Semantics (C++11 → C++20)
+
+- Move constructors and move assignment can be `constexpr` like any other constructor or member function. A defaulted move (`= default`, or the implicit one) is `constexpr` automatically when every member's move is.
+- **C++20:** a class that **owns heap memory** can be fully `constexpr` (`constexpr` `new`/`delete` and a `constexpr` destructor, [Chapter 19](../19_Dynamic_Allocation_%28_Under_Construction_%29_/Readme.md) and [F_Constexpr_functions](../F_Constexpr_functions/Readme.md)). A real Rule-of-Five class can be copied, moved and swapped inside a constant expression, as long as all memory is freed before the evaluation ends.
+- `std::exchange` and `std::swap` are `constexpr` since **C++20** (not in C++17). The usual `constexpr` move:
+
+```cpp
+constexpr Buffer(Buffer&& other) noexcept
+    : m_data{ std::exchange(other.m_data, nullptr) },   // steal, leave the source null
+      m_size{ std::exchange(other.m_size, 0) }
+{
+}
+```
+
+Constant evaluation **checks your move code**. Inside `static_assert` these bugs are compile errors, while at runtime they are silent undefined behavior or a leak:
+
+| Bug | Compile-time diagnostic |
+|---|---|
+| Move ctor copies the pointer but does not null the source | *"deallocation of already deallocated storage"* |
+| Move assignment does not delete its old buffer | *"allocated storage has not been deallocated"* |
+| Reading a moved-from (null) buffer | *"dereferencing a null pointer"* |
+
+> [!TIP]
+> `static_assert(testMove());` works as a compile-time unit test of the Rule of Five.
+
 ### 📁 Code Examples for Section 3
 - [`22_3_Move_constructors_n_move_assignment/2_copy_or_move_constructor_on_pass_by_return_by_value.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/22_Move_Semantics_n_Smart_Pointers/22_3_Move_constructors_n_move_assignment/2_copy_or_move_constructor_on_pass_by_return_by_value.cpp): Demonstrates when copy vs move constructors are called during pass-by-value and return-by-value.
 - [`22_3_Move_constructors_n_move_assignment/3_test_implicit_move.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/22_Move_Semantics_n_Smart_Pointers/22_3_Move_constructors_n_move_assignment/3_test_implicit_move.cpp): Verifies conditions under which the compiler generates implicit move constructors and memberwise move behaviors.
@@ -291,6 +316,7 @@ Since **C++17**, when an object is initialized from a **prvalue** (pure rvalue, 
 - [`22_3_Move_constructors_n_move_assignment/I_semantics_check_on_returning_lvalue.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/22_Move_Semantics_n_Smart_Pointers/22_3_Move_constructors_n_move_assignment/I_semantics_check_on_returning_lvalue.cpp): Demonstrates returning named local variables by value, showing automatic move fallback when NRVO is not applied.
 - [`22_3_Move_constructors_n_move_assignment/performance/main.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/22_Move_Semantics_n_Smart_Pointers/22_3_Move_constructors_n_move_assignment/performance/main.cpp): Measures the real-world performance benefit of move semantics versus copy semantics on large dynamic arrays.
 - [`22_3_Move_constructors_n_move_assignment/performance/dynamic_array.hpp`](file:///home/prashanth/Learnings/learncpp/OOPs/22_Move_Semantics_n_Smart_Pointers/22_3_Move_constructors_n_move_assignment/performance/dynamic_array.hpp): Header definition for the move-enabled dynamic array template benchmarked above.
+- [`22_3_Move_constructors_n_move_assignment/7_constexpr_move_semantics.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/22_Move_Semantics_n_Smart_Pointers/22_3_Move_constructors_n_move_assignment/7_constexpr_move_semantics.cpp): A fully `constexpr` Rule-of-Five heap class (move with `std::exchange`, copy-and-swap), `std::forward`/`std::move_if_noexcept`/`std::swap` in constant expressions, the const-move-copies counter test, and move bugs (double delete, leak, use after move) caught by `static_assert`.
 
 ---
 
@@ -365,6 +391,12 @@ std::string destination{ std::move(source) }; // SILENT DEEP COPY! Does NOT move
 
 > [!WARNING]
 > Never declare objects as `const` if you intend to move from them later.
+
+### `std::move`, `std::forward` and `constexpr`
+
+- `std::move`, `std::forward` and `std::move_if_noexcept` are `constexpr` (since **C++14**) and `noexcept`. They are only casts, so they work in constant expressions and in unevaluated contexts: `noexcept(std::move(x))` is `true`.
+- `std::swap` and `std::exchange` became `constexpr` in **C++20**.
+- The `const` pitfall above also happens at compile time: a `constexpr` test with copy/move counters shows that `std::move` on a `const` object calls the copy constructor (`copies == 1`, `moves == 0`). See [`7_constexpr_move_semantics.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/22_Move_Semantics_n_Smart_Pointers/22_3_Move_constructors_n_move_assignment/7_constexpr_move_semantics.cpp).
 
 ### 📁 Code Examples for Section 4
 - [`22_4_std_move/1_move_over_copy.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/22_Move_Semantics_n_Smart_Pointers/22_4_std_move/1_move_over_copy.cpp): Demonstrates using `std::move` to explicitly cast l-values to r-values to invoke move constructors and move assignment operators.
@@ -486,10 +518,36 @@ std::unique_ptr<std::FILE, FileCloser> filePtr(std::fopen("data.txt", "r"));
 > - If the deleter is a function pointer (e.g. `std::unique_ptr<std::FILE, int(*)(std::FILE*)>`), `sizeof(std::unique_ptr)` doubles (16 bytes) because it must store the pointer to the cleanup function.
 > - **Contrast with `std::shared_ptr`**: In `std::shared_ptr`, the deleter is **type-erased** in the control block and is *not* part of the smart pointer type.
 
+### `constexpr std::unique_ptr` (C++23)
+
+**C++23** (P2273, `__cpp_lib_constexpr_memory >= 202202L`) makes almost all of `std::unique_ptr` `constexpr`: constructors, destructor, `std::make_unique`, `std::make_unique_for_overwrite`, move, `reset`, `release`, `get`, `operator*`, `operator->`, `operator[]` for `unique_ptr<T[]>`, comparisons, and custom deleters with a `constexpr operator()`. Not `constexpr`: `operator<<`. It needs GCC 12+ with `-std=c++23` (g++ 11 reports *"non-literal type"*).
+
+The C++20 transient allocation rule applies: memory allocated during constant evaluation must be freed before the evaluation ends.
+
+| Code | Result |
+|---|---|
+| `unique_ptr` used inside a `constexpr` function | ✅ OK, its destructor frees the memory |
+| `constexpr std::unique_ptr<int> p{};` | ✅ OK, null, nothing to free |
+| `constexpr std::unique_ptr<int> p{ std::make_unique<int>(1) };` | ❌ ERROR, memory would outlive the evaluation |
+| `release()` without a matching `delete` | ❌ ERROR, *"allocated storage has not been deallocated"* |
+
+```cpp
+constexpr int polymorphicArea()
+{
+    std::unique_ptr<Shape> s{ std::make_unique<Square>(3) };  // Derived* -> Base*
+    return s->area();                                         // constexpr virtual call (C++20)
+}                                                             // constexpr virtual destructor
+static_assert(polymorphicArea() == 9);                        // C++23
+```
+
+- `constexpr` virtual functions and destructors are covered in [Chapter 25](../25_Virtual_Functions/Readme.md).
+- **Before C++23:** the default and `nullptr` constructors are still `constexpr` (since C++11), so an **empty** `unique_ptr` global can be `constinit` (C++20). It is constant-initialized (no static initialization order fiasco) and assigned at runtime: `constinit std::unique_ptr<Logger> g_logger{};`.
+
 ### 📁 Code Examples for Section 5
 - [`22_5_std_unique_ptr/1_std_unique_pointer.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/22_Move_Semantics_n_Smart_Pointers/22_5_std_unique_ptr/1_std_unique_pointer.cpp): Demonstrates `std::unique_ptr` creation, `std::make_unique`, `operator*`, `operator->`, null-checks, ownership transfer with `std::move`, and passing/returning unique pointers.
 - [`22_5_std_unique_ptr/2_misusing_std_unique_ptr.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/22_Move_Semantics_n_Smart_Pointers/22_5_std_unique_ptr/2_misusing_std_unique_ptr.cpp): Highlights common anti-patterns with `std::unique_ptr` (duplicate ownership, manual deletion, stack address binding) and explains how `std::make_unique` prevents them.
 - [`22_5_std_unique_ptr/3_custom_deleter_unique_ptr.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/22_Move_Semantics_n_Smart_Pointers/22_5_std_unique_ptr/3_custom_deleter_unique_ptr.cpp): Demonstrates custom deleters for `std::unique_ptr`, stateless functor EBO size preservation vs function pointer size doubling, and contrasts with type-erased deleters in `std::shared_ptr`.
+- [`22_5_std_unique_ptr/4_constexpr_unique_ptr.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/22_Move_Semantics_n_Smart_Pointers/22_5_std_unique_ptr/4_constexpr_unique_ptr.cpp): C++23 `constexpr std::unique_ptr`: `make_unique`, move, `reset`, `release` + `delete`, arrays, a `constexpr` custom deleter, polymorphic `unique_ptr<Base>`, null `constexpr` variable, compile-time leak errors, and `constinit` empty `unique_ptr` (C++20).
 
 ---
 
@@ -634,9 +692,29 @@ public:
 > [!WARNING]
 > An object **must already be owned by an existing `std::shared_ptr`** before `shared_from_this()` is called. Calling `shared_from_this()` on a stack-allocated object or a raw pointer not managed by a `std::shared_ptr` throws `std::bad_weak_ptr`.
 
+### `std::shared_ptr`, `std::weak_ptr` and `constexpr`
+
+Up to C++23, `std::shared_ptr` and `std::weak_ptr` are **not literal types**: their destructor updates an atomic reference count and is not `constexpr`.
+
+| Code | Result |
+|---|---|
+| `constexpr std::shared_ptr<int> p{};` | ❌ ERROR, *"not literal"*, even when null |
+| `std::make_shared` inside a constant-evaluated function | ❌ ERROR. C++20 rejects the non-literal local variable in any `constexpr` function; C++23 (P2448) allows writing the function, but calling it at compile time still fails |
+| `constinit std::shared_ptr<Config> g_config{};` | ✅ OK, the default and `nullptr` constructors are `constexpr` |
+| `constinit std::weak_ptr<Config> g_observer{};` | ✅ OK |
+
+- `constinit` only needs constant initialization; unlike `constexpr` it does not need a literal type or constant destruction.
+
+> [!NOTE]
+> **C++26** (not available in GCC 14): P3037R6 *"constexpr std::shared_ptr and friends"* makes `shared_ptr`, `weak_ptr`, `make_shared` and related parts `constexpr` (`__cpp_lib_constexpr_memory >= 202506L`). Memory must still be freed before the evaluation ends.
+
+> [!IMPORTANT]
+> Interview summary: `unique_ptr` is `constexpr` in **C++23**; `shared_ptr`/`weak_ptr` only in **C++26**.
+
 ### 📁 Code Examples for Section 6
 - [`22_6_std_shared_ptr/1_std_shared_ptr.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/22_Move_Semantics_n_Smart_Pointers/22_6_std_shared_ptr/1_std_shared_ptr.cpp): Demonstrates creation of `std::shared_ptr`, `use_count()`, `std::make_shared`, single vs dual control block allocation, and converting `std::unique_ptr` to `std::shared_ptr`.
 - [`22_6_std_shared_ptr/2_enable_shared_from_this.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/22_Move_Semantics_n_Smart_Pointers/22_6_std_shared_ptr/2_enable_shared_from_this.cpp): Demonstrates safe member-function shared pointer generation with `std::enable_shared_from_this` and `shared_from_this()`, and catches `std::bad_weak_ptr` on unmanaged objects.
+- [`22_6_std_shared_ptr/3_shared_ptr_and_constexpr.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/22_Move_Semantics_n_Smart_Pointers/22_6_std_shared_ptr/3_shared_ptr_and_constexpr.cpp): Why `std::shared_ptr`/`std::weak_ptr` are not `constexpr` up to C++23, `constinit` empty smart pointers, and a C++26 (P3037) `constexpr shared_ptr` test guarded by `__cpp_lib_constexpr_memory >= 202506L`.
 
 ---
 

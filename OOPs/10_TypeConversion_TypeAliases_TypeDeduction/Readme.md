@@ -149,9 +149,21 @@ A **narrowing conversion** is a potentially unsafe numeric conversion where the 
 | Conversion Type | Risk Description | Allowed with `constexpr`? | Example |
 |---|---|---|---|
 | **Int $\leftarrow$ Float** | Fractional part is lost (truncated toward zero). | ❌ Never allowed | `int x { 3.14 }; // Error` |
-| **Float $\leftarrow$ Double** | Precision loss or overflow to infinity. | ✅ Allowed if value fits exactly | `float f { 3.0 }; // OK` |
+| **Float $\leftarrow$ Double** | Precision loss or overflow to infinity. | ✅ Allowed if the value is within float's **range** (exactness not required) | `float f { 0.1 }; // OK` |
 | **Float $\leftarrow$ Int** | Very large integers may exceed significand precision and round. | ✅ Allowed if exactly representable | `float f { 42 }; // OK` |
 | **Smaller Int / Sign Change $\leftarrow$ Int** | Integer overflow or sign reinterpretation. | ✅ Allowed if value fits exactly | `unsigned char c { 100 }; // OK` |
+
+> [!IMPORTANT]
+> **Precise rules** (verified on g++ 11 and g++ 14):
+> - "constexpr" in the table means "the source is a **constant expression**": a literal, a `constexpr` variable, an enumerator, or a plain `const` integral/enum variable with a constant initializer (`const int n{ 100 };` qualifies). A `const` variable initialized at runtime does not.
+> - **Int ← Float** is always narrowing, even for constants: `int i{ 3.0 };` is an error.
+> - **Float ← Double** (and **Double ← long double**): only the **range** matters. `constexpr double d{ 0.1 }; float f{ d };` is OK; `float f{ 1e40 };` is an error.
+> - **Float ← Int**: the constant must convert back to the **same** value: `float f{ 16777216 };` is OK, `float f{ 16777217 };` is an error (2^24 + 1 is not exact in a `float`).
+> - **Smaller int / sign change**: the constant's value must fit: `unsigned u{ -5 };` is an error.
+> - **Pointer → bool** is also narrowing (C++20, P1957; GCC diagnoses it in older modes too).
+
+> [!CAUTION]
+> `int x = 3.14;` is **copy-initialization**: there is no narrowing check at all, and it silently truncates to `3` (only `-Wconversion` warns). The narrowing rules apply only to list-initialization `{}`.
 
 ### List Initialization (`{}`) Disallows Narrowing Conversions
 One of the most important safety guarantees introduced in C++11 list-initialization (brace initialization) is the strict prohibition of narrowing conversions:
@@ -166,6 +178,9 @@ int n { 100 };
 // unsigned char c3 { n }; // COMPILE ERROR: runtime int to unsigned char is narrowing
 ```
 
+> [!WARNING]
+> **Compiler behavior:** the standard makes **every** narrowing from a non-constant ill-formed, whatever the value. GCC (11 and 14) only reports a **warning** (*"narrowing conversion of 'n' ... [-Wnarrowing]"*) and compiles the program. Make it an error with `-Werror=narrowing` (or `-pedantic-errors`); this is recommended.
+
 > [!TIP]
 > **Best Practice**: Avoid narrowing conversions whenever possible. If an intentional narrowing conversion is required, use `static_cast` to make your intent explicit and eliminate compiler warnings.
 
@@ -173,6 +188,7 @@ int n { 100 };
 - [`10_3_Narrowing_conversions_list_initialization_constexpr_initializers/1_float_to_int.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/10_TypeConversion_TypeAliases_TypeDeduction/10_3_Narrowing_conversions_list_initialization_constexpr_initializers/1_float_to_int.cpp): Demonstrates narrowing conversion prevention when converting floating-point to integral types under list-initialization.
 - [`10_3_Narrowing_conversions_list_initialization_constexpr_initializers/2_double_to_float.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/10_TypeConversion_TypeAliases_TypeDeduction/10_3_Narrowing_conversions_list_initialization_constexpr_initializers/2_double_to_float.cpp): Demonstrates precision loss when converting `double` to `float` and compiler diagnostic behavior.
 - [`10_3_Narrowing_conversions_list_initialization_constexpr_initializers/3_int_to_float.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/10_TypeConversion_TypeAliases_TypeDeduction/10_3_Narrowing_conversions_list_initialization_constexpr_initializers/3_int_to_float.cpp): Demonstrates potential precision loss when converting large `int` values to `float` and resolving it via `static_cast`.
+- [`10_3_Narrowing_conversions_list_initialization_constexpr_initializers/5_constant_expression_narrowing_rules.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/10_TypeConversion_TypeAliases_TypeDeduction/10_3_Narrowing_conversions_list_initialization_constexpr_initializers/5_constant_expression_narrowing_rules.cpp): Every constant-expression exception: `const int` with a constant initializer, `double`→`float` within range, the always-narrowing `double`→`int`, inexact `int`→`float`, negative→`unsigned`, enumerators, pointer→`bool`, GCC's warning for runtime sources, and copy-initialization's missing check.
 - [`10_3_Narrowing_conversions_list_initialization_constexpr_initializers/4_int_to_int.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/10_TypeConversion_TypeAliases_TypeDeduction/10_3_Narrowing_conversions_list_initialization_constexpr_initializers/4_int_to_int.cpp): Demonstrates narrowing checks between wider and narrower integer types, contrasting compile-time constexpr checks with runtime values.
 
 ---
@@ -256,7 +272,7 @@ Syntax: `(double)x` or `double(x)` (function-style cast).
 
 ### `static_cast` Mechanics
 Syntax: `static_cast<new_type>(expression)`
-- Evaluates at compile time and produces a temporary object of the target type.
+- Is **checked** at compile time and produces a temporary object of the target type. (Only the check is at compile time: outside a constant expression, the conversion itself runs at runtime.)
 - Performs compile-time type validation; if types are unrelated, compilation fails.
 - Prevents accidental removal of `const` or unsafe pointer bit-reinterpretation.
 - Invokes explicit constructors of target class types during initialization.
@@ -286,9 +302,31 @@ unsigned int u2 { static_cast<unsigned int>(5) }; // OK
 > [!TIP]
 > Prefer `static_cast` over initializing temporary objects when a type conversion is desired.
 
+### Casts in Constant Expressions
+| Cast | Usable in a constant expression? |
+|---|---|
+| `static_cast` | ✅ |
+| C-style cast | ✅ when it acts as a `static_cast`/`const_cast`; ❌ when it needs a `reinterpret_cast` |
+| `const_cast` | ✅, but **modifying** an object created `const` is UB and is rejected (*"modifying a const object ... is not allowed in a constant expression"*) |
+| `dynamic_cast` | ✅ since C++20 (polymorphic types) |
+| `reinterpret_cast` | ❌ never (*"'reinterpret_cast' is not a constant expression"*) |
+
+**`std::bit_cast<To>(from)`** (C++20, `<bit>`) copies the raw bits of one trivially copyable type into another of the **same size**, and works in constant expressions. It is the portable replacement for type punning with `reinterpret_cast`, unions, or `memcpy`:
+
+```cpp
+#include <bit>
+constexpr std::uint32_t bits{ std::bit_cast<std::uint32_t>(1.0f) };   // 0x3F800000
+static_assert(std::bit_cast<float>(bits) == 1.0f);
+// std::bit_cast<std::uint64_t>(1.0f);   // ERROR: sizes differ (8 vs 4 bytes)
+```
+
+> [!NOTE]
+> Constant expressions in general: [Chapter 5, Section 2](../5_Constants_and_Strings/Readme.md#2--compile-time-programming-and-constexpr).
+
 ### 📁 Code Examples for Section 10.5
 - [`10_5_Explicit_type_conversion/1_c_and_static_casting.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/10_TypeConversion_TypeAliases_TypeDeduction/10_5_Explicit_type_conversion/1_c_and_static_casting.cpp): Demonstrates the perils of C-style casting compared to type-safe `static_cast`.
 - [`10_5_Explicit_type_conversion/2_casting_vs_initializing_temp_obj.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/10_TypeConversion_TypeAliases_TypeDeduction/10_5_Explicit_type_conversion/2_casting_vs_initializing_temp_obj.cpp): Compares `static_cast<T>(x)` with temporary object list-initialization `T{x}`, demonstrating narrowing differences.
+- [`10_5_Explicit_type_conversion/4_casts_in_constant_expressions.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/10_TypeConversion_TypeAliases_TypeDeduction/10_5_Explicit_type_conversion/4_casts_in_constant_expressions.cpp): `static_cast`, C-style and `const_cast` in constant expressions, the rejected `reinterpret_cast` and const-object modification, and `std::bit_cast` converting `1.0f` to its bits and back at compile time.
 - [`10_5_Explicit_type_conversion/3_simple_type_specifiers.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/10_TypeConversion_TypeAliases_TypeDeduction/10_5_Explicit_type_conversion/3_simple_type_specifiers.cpp): Demonstrates the simple type specifier limitation where multi-word types cannot be list-initialized as temporary objects without a type alias.
 
 ---
@@ -364,6 +402,14 @@ Rules and Restrictions:
   const auto z { x }; // z is const int (const explicitly reapplied)
   ```
 - `constexpr` variables are implicitly `const`, and this `const` is dropped by `auto` unless explicitly requested.
+- `constexpr` is **not part of the type**, so it is never deduced:
+  ```cpp
+  constexpr double cd { 3.4 };
+  auto d { cd };              // double
+  constexpr auto e { cd };    // const double; initializer must be a constant expression
+  decltype(auto) f { cd };    // const double (exact declared type kept), but NOT constexpr
+  constexpr auto twice(int x) { return 2 * x; }   // constexpr function with deduced return type (C++14)
+  ```
 
 ### Type Deduction for String Literals
 - C-style string literals deduce to `const char*`, not `std::string`:
@@ -428,3 +474,4 @@ void print(auto x)
 - [`10_6_Type_aliases_and_type_deduction/3_type_deduction_on_functions.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/10_TypeConversion_TypeAliases_TypeDeduction/10_6_Type_aliases_and_type_deduction/3_type_deduction_on_functions.cpp): Demonstrates function return type deduction (`auto`), return consistency requirements, and forward declaration restrictions.
 - [`10_6_Type_aliases_and_type_deduction/4_type_deduction_on_functions.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/10_TypeConversion_TypeAliases_TypeDeduction/10_6_Type_aliases_and_type_deduction/4_type_deduction_on_functions.cpp): Demonstrates C++20 `auto` function parameters and how they trigger abbreviated function templates.
 - [`10_6_Type_aliases_and_type_deduction/5_trailing_return_type.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/10_TypeConversion_TypeAliases_TypeDeduction/10_6_Type_aliases_and_type_deduction/5_trailing_return_type.cpp): Demonstrates C++11 trailing return type syntax (`auto func() -> ReturnType`) and expression-dependent return types with `decltype`.
+- [`10_6_Type_aliases_and_type_deduction/6_auto_and_constexpr_deduction.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/10_TypeConversion_TypeAliases_TypeDeduction/10_6_Type_aliases_and_type_deduction/6_auto_and_constexpr_deduction.cpp): `auto`, `const auto`, `constexpr auto` and `decltype(auto)` deduced from a `constexpr` variable (each type proven with `static_assert`), a `constexpr` alias, and a `constexpr auto` function.

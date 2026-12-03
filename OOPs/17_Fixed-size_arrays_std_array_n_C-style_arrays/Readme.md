@@ -257,7 +257,7 @@ void passByRef(const std::array<T, N>& arr) {
 }
 ```
 
-- In **C++20**, non-type template parameters can use `auto` to deduce the type of `N`:
+- Since **C++17**, non-type template parameters can use `auto` to deduce the type of `N` (`template <auto N>` is C++17, not C++20; see [Chapter 11](../11_Function_Overloading_and_Function_Templates/Readme.md)):
   ```cpp
   template <typename T, auto N>
   void printLength(const std::array<T, N>& arr) {
@@ -558,6 +558,7 @@ int primes[]{ 2, 3, 5, 7, 11 };  // Compiler deduces length = 5
   ```
 - `const` arrays must be initialized upon declaration and their elements cannot be modified.
 - `constexpr` arrays can be used in compile-time constant expressions.
+- The length of a C-style array is a compile-time constant too: `std::size(squares)` (C++17) and `std::ssize(squares)` (C++20) are constant expressions, so `static_assert(std::size(squares) == 5);` works. After decay to a pointer the length is gone (`sizeof(ptr)` is the size of a pointer).
 
 ### `sizeof` with C-style Arrays
 - `sizeof(array)` returns the **total size in bytes** ($\text{number of elements} \times \text{size of each element}$):
@@ -848,6 +849,15 @@ const char name[]{ "Alex" };         // Independent 5-char array copy
 const char* const color{ "Orange" }; // Pointer to string literal in read-only memory
 ```
 
+`constexpr` versions:
+```cpp
+constexpr char name[]{ "Alex" };              // compile-time array copy (sizeof(name) == 5)
+constexpr const char* color{ "Orange" };      // constexpr POINTER: constexpr applies to the pointer itself,
+                                              // so const is still needed for the characters
+constexpr std::string_view label{ "Orange" }; // recommended
+```
+(Constexpr pointers: [Chapter 12](../12_References_and_Pointers/Readme.md#constexpr-pointers).)
+
 ### Memory Differences
 - `const char[]` creates a new array copy each time.
 - `const char*` points directly to the string literal in the program's static memory segment; compilers consolidate duplicate string literals to save memory.
@@ -1085,7 +1095,7 @@ $$\text{Index mapping formula}: \quad \text{index} = (\text{row} \times \text{co
 
 #### Notes on Indexing
 - **Pre-C++23**: `operator[]` only accepted a single parameter. Developers used `operator()(row, col)` or proxy row objects to enable `arr[row][col]`.
-- **C++23**: `operator[]` supports multiple arguments directly: `arr[row, col]`.
+- **C++23**: `operator[]` supports multiple arguments directly: `arr[row, col]` (GCC 12+; g++ 11 rejects it with *"must have exactly one argument"*). It can be `constexpr` like any member function.
 
 ### Modern Multidimensional Features
 - **`std::mdspan` (C++23)**:
@@ -1096,6 +1106,8 @@ $$\text{Index mapping formula}: \quad \text{index} = (\text{row} \times \text{co
     ```
   - Uses multidimensional subscript operator: `view[row, col]`.
   - Dimensions are called **extents**: `view.extents().extent(0);` (rows), `view.extents().extent(1);` (columns).
+  - Extents can also be **static** (part of the type): `std::mdspan<int, std::extents<std::size_t, 3, 4>>`. The dimensions are then compile-time constants (`extents_type::static_extent(1) == 4`), like the template parameters of `Array2d`.
+  - Note: the `<mdspan>` header is not available in g++ 11 or the g++-14 build used here, so these snippets could not be compiled locally.
 - **`std::mdarray` (C++26)**:
   - Proposed owning container combining `std::array` contiguous storage with `std::mdspan` multidimensional access ergonomics.
 

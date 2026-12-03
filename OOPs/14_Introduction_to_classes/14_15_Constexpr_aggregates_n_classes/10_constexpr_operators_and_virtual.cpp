@@ -31,8 +31,10 @@ struct Shape
 {
     // A polymorphic base class should normally have a virtual destructor (Chapter 25).
     // C++20 allows it to be constexpr: "constexpr virtual ~Shape() = default;".
-    // g++ 11 has a bug with that line ("virtual constexpr Triangle::~Triangle() used before its
-    // definition"), GCC 12+ accepts it, so it is only enabled on GCC 12+ here.
+    // g++ 11 bug: with a virtual base destructor, the derived class's IMPLICIT destructor is rejected
+    // ("virtual constexpr Triangle::~Triangle() used before its definition"). The line below is enabled
+    // only on GCC 12+ (verified on GCC 14). Another workaround is a user-provided
+    // "constexpr ~Triangle() override {}" in the derived class (Chapter 25).
 #if !defined(__GNUC__) || __GNUC__ >= 12
     constexpr virtual ~Shape() = default;
 #endif

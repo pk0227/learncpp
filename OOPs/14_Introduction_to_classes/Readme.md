@@ -1395,6 +1395,7 @@ public:
 - More precisely: an aggregate is a literal type (so it can be `constexpr`) when **all of its members are literal types** and its destructor is `constexpr` (implicitly true for the compiler-generated one). An aggregate with a non-literal member (e.g. a member whose constructors are not `constexpr`, or a `volatile` member) is not.
 
 ### Constexpr Class Objects and Constexpr Constructors
+
 ### Literal Type
 - Is any type for which it might be possible to create an object within a **constant expression**.
 - Put another way, **an object can't be `constexpr` unless the type qualifies as a literal type**.
@@ -1403,7 +1404,9 @@ public:
 - A **literal** and a **literal type** are **distinct** (but related) things.
 - A **literal** is a constexpr value that is inserted into the source code.
 - A **literal type** is a type that can be used as the type of a constexpr value.
+
 - **A literal always has a literal type. However, a value or object with a literal type need not be a literal.**
+
 #### Some Examples of Literal Types
 - Scalar types (those holding a single value, such as fundamental types and pointers)
 - Reference types
@@ -1481,6 +1484,7 @@ constexpr int Counter::get() const { return m_value; }           // ...and defin
 ```cpp
 constexpr const int& getX() const { return m_x; }
 ```
+
 A member function that returned a const pointer to const instead might look something like this:
 ```cpp
 constexpr const int* const getXPtr() const { return &m_x; }
@@ -1535,7 +1539,7 @@ inline constexpr Point Point::origin{ 0, 0 };
 - **C++20:** virtual functions can be `constexpr` and virtual dispatch works at compile-time. A `constexpr` function may override a non-`constexpr` one and vice versa.
 
 > [!NOTE]
-> g++ 11 has a bug with `constexpr virtual ~Base() = default;` (*"used before its definition"*); GCC 12+ accepts it.
+> g++ 11 bug: when the base destructor is virtual, the derived class's implicit or `= default` destructor is rejected in constant evaluation (*"used before its definition"*). Workaround: `constexpr ~Derived() override {}`. GCC 14 accepts it. Full coverage of `constexpr` and virtual functions: [Chapter 25](../25_Virtual_Functions/Readme.md).
 
 ```cpp
 struct Vec2

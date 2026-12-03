@@ -113,8 +113,19 @@
             • Integral types, enumerations
             • std::nullptr_t
             • Floating point (C++20+)
-            • Pointer/reference to object/function/member function
-            • Literal class type (C++20+)
+            • Pointer/reference to object/function (object must have STATIC storage)
+            • Pointer to member (data or function) — no references to members
+            • Structural class type (C++20+): literal, ALL members public & non-mutable
+        Argument rules (converted constant expression):
+            • Must be constant (runtime variable → error).
+            • NO narrowing: f<300>() for char, f<-1>() for unsigned → error.
+            • String literal NOT allowed → static constexpr char[] or C++20 FixedString.
+            • static_assert(N > 0) validates the argument at instantiation.
+        Related:
+            • Variable templates (C++14): template<class T> constexpr T pi{...};
+              std::is_same_v etc. are inline constexpr variable templates (C++17).
+            • TMP (Factorial<N>::value) vs constexpr function: prefer constexpr functions.
+            • if constexpr (C++17) fixes "instantiation doesn't compile for this T".
 
         Use Case:
             • Pass constexpr values for contexts requiring constant expressions.

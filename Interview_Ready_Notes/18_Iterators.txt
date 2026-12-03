@@ -140,3 +140,25 @@
         ✅ Use return value from modifying operations (erase, insert).
         ❌ Don't modify containers while iterating (invalidates iterators).
         ❌ Don't use push_back/erase in range-based for loops.
+
+    🔹 9 — ITERATORS AND CONSTEXPR (C++14 → C++20, C++26 NOTES)
+    -------------------------------------------------------------
+        constexpr since:
+            • C++14: raw pointers, std::begin/end/cbegin on C arrays, loops in constexpr.
+            • C++17: std::array iterators (begin/end/rbegin), std::size, advance/next/prev/distance, reverse_iterator.
+            • C++20: std::ssize, iterator concepts, almost all <algorithm>/<numeric>, ranges algorithms + views.
+            • C++26: stable_sort / stable_partition / inplace_merge (P2562; not in GCC 14).
+
+        Patterns:
+            ✅ Custom range with constexpr begin()/end() → range-for at compile time.
+            ✅ Compile-time lookup table: constexpr std::array built with std::iota/std::transform/std::sort.
+            ✅ static_assert(testFn()) = compile-time unit test for iterator code.
+
+        UB caught at compile time:
+            ❌ *end()                                   → "outside the bounds"
+            ❌ a.begin() < b.begin() (different arrays) → not a constant expression
+            ❌ iterator used after vector reallocation  → "use of allocated storage after deallocation"
+               (constexpr std::vector: C++20, GCC 12+, not g++ 11)
+            ⚠️ NOT caught: stale iterator after erase() (memory still live); GCC: ptr beyond one-past-end unless dereferenced.
+
+        std::ranges::find(std::vector<int>{...}, x) → std::ranges::dangling (temporary range), cannot be dereferenced.

@@ -912,7 +912,9 @@ OOP brings a number of other useful concepts to the table:
         -- A literal and a literal type are distinct (but related) things. 
         -- A literal is a constexpr value that is inserted into the source code. 
         -- A literal type is a type that can be used as the type of a constexpr value. 
+
         -- A literal always has a literal type. However, a value or object with a literal type need not be a literal.
+
         Some Examples
         -- Scalar types (those holding a single value, such as fundamental types and pointers)
         -- Reference types
@@ -957,8 +959,10 @@ OOP brings a number of other useful concepts to the table:
     Constexpr non-const member functions can change data members.
         -- A non-const member function can modify members of non-const objects.
         -- A constexpr member function can be called in either runtime contexts or compile-time contexts.
+
     -- Constexpr functions that return const references (or pointers).
         constexpr const int& getX() const { return m_x; }
+
     -- A member function that returned a const pointer to const instead might look something like this.
         constexpr const int* const getXPtr() const { return &m_x; }
        Note: the second const (top-level const on the returned pointer VALUE) is ignored by the compiler; -Wextra warns
@@ -1002,6 +1006,8 @@ OOP brings a number of other useful concepts to the table:
         -- Implicit copy/move constructors and assignment operators are constexpr when possible: constexpr objects can be copied
            into other constexpr objects, and objects created during constant evaluation can be assigned.
         -- C++20: virtual functions can be constexpr and virtual dispatch works at compile-time. A constexpr function may
-           override a non-constexpr one and vice versa. (g++ 11 has a bug with "constexpr virtual ~Base() = default;"; GCC 12+
-           accepts it.)
+           override a non-constexpr one and vice versa, but the function called at compile time must be constexpr.
+           (g++ 11 bug: when the base destructor is virtual, the derived class's implicit or "= default" destructor is
+           rejected in constant evaluation, "used before its definition". Workaround: "constexpr ~Derived() override {}".
+           GCC 14 accepts it. Full coverage: Chapter 25.)
         

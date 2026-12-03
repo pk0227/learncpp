@@ -393,6 +393,10 @@
          non-throwing. noexcept(false) means the function is potentially throwing. These parameters are typically only used in 
          template functions, so that a template function can be dynamically created as non-throwing or potentially throwing based on 
          some parameterized value.
+            template <typename T>
+            void swapValues(T& a, T& b) noexcept(std::is_nothrow_move_constructible_v<T> && std::is_nothrow_move_assignable_v<T>);
+      -- To ENFORCE that a type's move constructor is noexcept (so std::vector moves instead of copies, Section 10), check it at
+         compile-time: static_assert(std::is_nothrow_move_constructible_v<Widget>, "Widget move ctor must be noexcept");
    
    Which functions are non-throwing and potentially-throwing
       Functions that are implicitly non-throwing:
@@ -430,6 +434,12 @@
          constexpr bool b3{ noexcept(boo()) }; // false; boo() is implicitly noexcept(false)
          constexpr bool b4{ noexcept(goo()) }; // true; goo() is explicitly noexcept(true)
          constexpr bool b5{ noexcept(S{}) };   // true; a struct's default constructor is noexcept by default
+
+         Precisely: noexcept(expr) looks only at DECLARATIONS, never at function bodies. b2 is false because foo() is not
+         declared noexcept (not because its body throws): boo() has an empty body and is still false. The operand is not
+         evaluated: noexcept(bump()) never calls bump(). noexcept(expr) is itself a constant expression (Chapter 5, 🔹 10).
+      -- constexpr does NOT imply noexcept: constexpr int square(int); gives noexcept(square(2)) == false. A constexpr function
+         may still throw when it runs at runtime; add noexcept explicitly if it cannot.
 
       The noexcept operator can be used to conditionally execute code depending on whether it is potentially throwing or not. 
       This is required to fulfill certain exception safety guarantees.
@@ -523,6 +533,18 @@
          about how they worked, and the fact that the standard library mostly didn't use them, the dynamic exception specifications were 
          deprecated in C++11 and all of them (including throw(), throw(T), and throw(...)) were fully removed from the language in C++17.
          The noexcept specifier is their complete modern replacement.
+
+   Exceptions and constexpr (details: F_Constexpr_functions, Section 7)
+      -- A throw-expression may appear in a constexpr function. If it is not evaluated, the call can still be a constant expression.
+         If it IS evaluated during constant evaluation, the call is not a constant expression, so a bad CONSTANT argument becomes a
+         compile error, while runtime calls throw normally:
+            constexpr int checkedPercent(int v) { if (v < 0 || v > 100) throw std::out_of_range{ "..." }; return v; }
+            static_assert(checkedPercent(80) == 80);   // OK
+            // static_assert(checkedPercent(150) == 0); // compile ERROR
+      -- try/catch blocks (and function-try-blocks) are allowed in constexpr functions since C++20, as long as nothing is thrown
+         during constant evaluation. Their catch handlers can only run at runtime.
+      -- Throwing AND catching an exception during constant evaluation is C++26 (P3068). GCC 14 does not support it yet.
+      -- consteval constructors + throw give values validated at compile-time (Chapter 14, Section 15).
 
 10 — std::move_if_noexcept
    The move constructors exception problem

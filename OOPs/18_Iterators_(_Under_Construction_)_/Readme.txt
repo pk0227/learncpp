@@ -38,7 +38,7 @@
 
     Container Iterator Functions
         -- STL containers provide member functions that return iterators.
-        -- These iterators usually point to the first and last elements of the container.
+        -- begin() points to the first element; end() points one PAST the last element (not to the last element).
         -- Most STL containers support these functions; exceptions include containers with limited access like stack and queue.
         -- The functions have consistent names across containers for uniformity.
 
@@ -47,10 +47,10 @@
         end() : Returns an iterator to the theoretical element just after the last element of the container.
         cbegin() : Returns a constant iterator to the beginning of container. A constant iterator cannot modify the value of the element it is pointing to.
         cend() : Returns a constant iterator to the theoretical element just after the last element of the container.
-        rbegin() : Returns a reverse iterator to the beginning of container.
-        rend() : Returns a reverse iterator to the theoretical element just after the last element of the container.
-        crbegin() : Returns a constant reverse iterator to the beginning of container.
-        crend() : Returns a constant reverse iterator to the theoretical element just after the last element of the container.
+        rbegin() : Returns a reverse iterator to the LAST element of the container (the start of a backward traversal).
+        rend() : Returns a reverse iterator to the theoretical element just BEFORE the first element of the container.
+        crbegin() : Returns a constant reverse iterator to the last element of the container.
+        crend() : Returns a constant reverse iterator to the theoretical element just before the first element of the container.
 
     -- The iterator header also contains two generic functions (std::begin and std::end) that can be used.
     -- std::begin and std::end for C-style arrays are defined in the <iterator> header.
@@ -87,5 +87,32 @@
             The erase() function returns an iterator to the element one past the erased element (or end() 
             if the last element was removed). Therefore, we can fix the above code like this:
                         it = v.erase(it);
+
+    Iterators and constexpr (C++14 -> C++20)
+        -- Iterators are ordinary objects (or raw pointers), so iterator loops and range-based for loops work inside constexpr
+           functions. When each piece became constexpr (tested with g++ 11):
+               raw pointers, std::begin/std::end/std::cbegin on C-style arrays    : C++14
+               std::array begin/end/rbegin, std::size                               : C++17
+               std::advance, std::next, std::prev, std::distance, reverse_iterator  : C++17
+               std::ssize, iterator concepts (std::random_access_iterator, ...)     : C++20
+               almost all of <algorithm> and <numeric> (std::sort, std::find, ...)  : C++20
+               ranges algorithms and views (std::ranges::sort, views::filter, ...)  : C++20
+               std::stable_sort, std::stable_partition, std::inplace_merge          : C++26 (P2562; not in GCC 14)
+        -- Your own range (a class with constexpr begin()/end() and an iterator with constexpr *, ++, !=) can be looped over
+           with range-for at compile time.
+        -- Typical use: build a lookup table with algorithms at compile time (constexpr std::array), use it at runtime for free.
+        -- Constant evaluation turns iterator UB into compile errors:
+               -- dereferencing end()                         -> "array subscript value '3' is outside the bounds"
+               -- comparing iterators of different containers -> "is not a constant expression"
+               -- using an iterator after std::vector reallocated (push_back, or push_back inside a range-for)
+                                                               -> "use of allocated storage after deallocation"
+                  (constexpr std::vector: C++20, GCC 12+; not g++ 11)
+        -- Limits: only bugs that touch freed or out-of-bounds memory are caught. An old iterator after v.erase() still points
+           into the live buffer, so it is not detected (still invalid: use it = v.erase(it)). GCC also does not report moving a
+           pointer more than one past the end unless it is dereferenced.
+        -- Dangling protection at compile time: std::ranges::find on a temporary container returns std::ranges::dangling,
+           so dereferencing the result does not compile.
+        -- (Examples: 9_constexpr_iterators.cpp, 10_constexpr_algorithms_and_ranges.cpp,
+           11_iterator_invalidation_at_compile_time.cpp)
 
              
