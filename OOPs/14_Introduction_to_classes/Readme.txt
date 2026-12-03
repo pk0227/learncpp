@@ -498,6 +498,21 @@ OOP brings a number of other useful concepts to the table:
                -- constexpr / consteval functions, if constexpr, lambdas, constinit, transient allocation -> F_Constexpr_functions
                -- std::vector and constexpr (inside functions only)                                    -> Chapter 16
                -- std::array as the compile-time container                                             -> Chapter 17
+               -- constexpr narrowing rules, constexpr initializers, constexpr auto / decltype deduction -> Chapter 10
+               -- if constexpr in templates, non-type template parameters, variable templates, TMP       -> Chapter 11
+               -- constexpr enums, structs, aggregates, layout checks (sizeof/offsetof)                  -> Chapter 13
+               -- constexpr destructors, static constexpr members                                        -> Chapter 15 (15.4, 15.6)
+               -- iterators, algorithms, ranges, iterator invalidation at compile time                   -> Chapter 18
+               -- new/delete at compile time (transient allocation)                                      -> Chapter 19
+               -- function pointers, recursion limits, compile-time-tested argument parsing              -> Chapter 20
+               -- constexpr operators, comparisons, <=>, subscript, functors, typecasts, assignment      -> Chapter 21
+               -- constexpr move semantics, unique_ptr (C++23), shared_ptr (C++26), constinit            -> Chapter 22
+               -- composition, aggregation, association, containers, initializer_list                    -> Chapter 23
+               -- derived constructors, construction order, aggregates with bases, MI, mixins, EBO       -> Chapter 24
+               -- constexpr virtual functions and destructors, dynamic_cast/typeid, CRTP vs virtual      -> Chapter 25
+               -- constexpr class templates, NTTPs, specializations with if constexpr                    -> Chapter 26
+               -- noexcept and constexpr, throw in constexpr functions, C++26 constexpr exceptions       -> Chapter 27
+               -- Interview summaries for every chapter above                                            -> Interview_Ready_Notes/
 
 4. Public and private members and access specifiers and access functions
     -- Member access : Each member of a class type has a property called an access level that determines who can access that member.

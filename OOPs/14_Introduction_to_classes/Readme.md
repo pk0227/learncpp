@@ -758,6 +758,21 @@ constexpr Account fixed{ 7, 500 };
 | `constexpr`/`consteval` functions, `if constexpr`, lambdas, `constinit`, transient allocation | [F_Constexpr_functions](../F_Constexpr_functions/Readme.md) |
 | `std::vector` and `constexpr` (inside functions only) | [Chapter 16](../16_Dynamic_arrays_std_vector/Readme.md) |
 | `std::array` as the compile-time container | [Chapter 17](../17_Fixed-size_arrays_std_array_n_C-style_arrays/Readme.md) |
+| `constexpr` narrowing rules, `constexpr` initializers, `constexpr auto` / `decltype` deduction | [Chapter 10](../10_TypeConversion_TypeAliases_TypeDeduction/Readme.md) |
+| `if constexpr` in templates, non-type template parameters, variable templates, TMP | [Chapter 11](../11_Function_Overloading_and_Function_Templates/Readme.md) |
+| `constexpr` enums, structs, aggregates, layout checks (`sizeof`/`offsetof`) | [Chapter 13](../13_Enums_and_Structs/Readme.md) |
+| `constexpr` destructors, `static constexpr` members | [Chapter 15](../15_More_on_Classes/Readme.md) |
+| Iterators, algorithms, ranges, iterator invalidation at compile time | [Chapter 18](../18_Iterators_%28_Under_Construction_%29_/Readme.md#iterators-and-constexpr-c14--c20) |
+| `new`/`delete` at compile time (transient allocation) | [Chapter 19](../19_Dynamic_Allocation_%28_Under_Construction_%29_/Readme.md#new-and-delete-at-compile-time-c20) |
+| Function pointers, recursion limits, compile-time-tested argument parsing | [Chapter 20](../20_Functions/Readme.md#function-pointers-and-constexpr) |
+| `constexpr` operators, comparisons, `<=>`, subscript, functors, typecasts, assignment | [Chapter 21](../21_Operator_Overloading/Readme.md) |
+| `constexpr` move semantics, `unique_ptr` (C++23), `shared_ptr` (C++26), `constinit` | [Chapter 22](../22_Move_Semantics_n_Smart_Pointers/Readme.md#constexpr-and-move-semantics-c11--c20) |
+| Composition, aggregation, association, containers, `initializer_list` | [Chapter 23](../23_Object_Relationships/Readme.md#composition-and-constexpr) |
+| Derived constructors, construction order, aggregates with bases, MI, mixins, EBO | [Chapter 24](../24_Inheritance/Readme.md#constexpr-constructors-in-derived-classes) |
+| `constexpr` virtual functions and destructors, `dynamic_cast`/`typeid`, CRTP vs virtual | [Chapter 25](../25_Virtual_Functions/Readme.md#constexpr-virtual-functions-c20) |
+| `constexpr` class templates, NTTPs, specializations with `if constexpr` | [Chapter 26](../26_Templates_and_Classes/Readme.md) |
+| `noexcept` and `constexpr`, `throw` in `constexpr` functions, C++26 `constexpr` exceptions | [Chapter 27](../27_Exceptions/Readme.md#exceptions-and-constexpr) |
+| Interview summaries for every chapter above | [Interview_Ready_Notes](../../Interview_Ready_Notes/) |
 
 ### 📁 Code Examples
 - [`1_const_object_example.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/14_Introduction_to_classes/14_3_Const_class_objects_n_const_member_functions/1_const_object_example.cpp) — ⚠️ Intentional compile errors: demonstrates what's disallowed on const objects

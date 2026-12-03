@@ -35,6 +35,15 @@
 
     The key point here is that the composition should manage its parts without the user of the composition needing to manage anything.
 
+    Composition and constexpr
+        -- A class composed of literal-type members, with a constexpr constructor, is itself a literal type, so the whole
+           and its parts can be created at compile time: constexpr Creature orc{ "orc", { 4, 7 } };
+        -- Member functions that forward to the parts (moveTo, location) can be constexpr.
+        -- Since C++20 the whole may own a heap-allocated part inside constant evaluation (constexpr new/delete and destructor,
+           Chapter 19). A whole that forgets to delete its part is a compile error ("allocated storage has not been
+           deallocated"), so constant evaluation checks that the composition manages its parts.
+        -- (Example: 23_1_Composition/2_constexpr_composition.cpp)
+
 3 — Aggregation
     -- To qualify as an aggregation, a whole object and its parts must have the following relationship:
         -- The part (member) is part of the object (class)
@@ -60,7 +69,9 @@
     A few warnings/errata
         -- aggregates and aggregation are different and should not be confused.
         -- Aggregate means
-            a struct or class that has no provided constructors, destructors, or overloaded assignment, has all public members, and does not use inheritance -- essentially a plain-old-data struct.
+            a class type (or array) that can use aggregate initialization: no user-declared or inherited constructors (C++20),
+            no private/protected non-static data members, no virtual functions, and no virtual/private/protected base classes.
+            (Destructors and assignment operators are allowed, and public base classes are allowed since C++17.)
     
     std::reference_wrapper
         -- a list of some kind (e.g. a std::vector) but fixed arrays and the various standard library lists can’t hold references (because list elements must be assignable, and references can’t be reassigned).
@@ -73,6 +84,18 @@
             -- std::reference_wrapper lives in the <functional> header.
             -- When you create your std::reference_wrapper wrapped object, the object can’t be an anonymous object (since anonymous objects have expression scope, and this would leave the reference dangling).
             -- When you want to get your object back out of std::reference_wrapper, you use the get() member function.
+
+    Aggregation and constexpr
+        -- For a constexpr OBJECT, pointer/reference members must be constant expressions, so the parts must have static
+           storage duration:
+               constexpr Teacher g_teacher{ 5 };
+               constexpr Department g_dept{ &g_teacher };   // OK
+           A constexpr object pointing at a local variable is an error ("is not a constant expression").
+        -- Inside a constexpr function, wholes and parts can all be locals (they live during the same evaluation), and one
+           part can be shared by several wholes.
+        -- Returning the address of a local (a dangling aggregation) is a compile error in a constant expression.
+        -- std::reference_wrapper, std::ref and std::cref are constexpr since C++20 (P1032); in C++17 they are not literal.
+        -- (Example: 23_2_Aggregation/3_constexpr_aggregation_and_reference_wrapper.cpp)
         
 4 — Association
     -- A weaker type of relationship between two otherwise unrelated objects, called an association. 
@@ -113,6 +136,13 @@
     | Relationship verb                         | Part-of      | Has-a        | Uses-a            | Depends-on        |
     +-------------------------------------------+--------------+--------------+-------------------+-------------------+
 
+    Association and constexpr
+        -- Reflexive associations (a course and its prerequisite course, linked list nodes) can be built from constexpr globals,
+           because each global's address is a constant, and walked by a constexpr function.
+        -- Bidirectional associations (Doctor <-> Patient) work between locals inside a constexpr function.
+        -- Indirect associations (linking by index or ID) are the most constexpr-friendly: indices have no lifetime rules.
+        -- (Example: 23_3_Association/3_constexpr_association.cpp)
+
 5 — Container classes
     -- A container class is a class designed to hold and organize multiple instances of another type (either another class, or a fundamental type). 
     
@@ -148,6 +178,15 @@
     -- If a class in the standard library meets your needs, use that instead of creating your own. 
        For example, instead of using IntArray, you’re better off using std::vector<int>. It’s battle tested, efficient, and plays nicely with the other classes in the standard library. 
        But sometimes you need a specialized container class that doesn’t exist in the standard library, so it’s good to know how to create your own when you need to.
+
+    Container classes and constexpr
+        -- A fixed-capacity value container (member array + size) can be fully constexpr since C++14/17 (insert, remove, sort,
+           access) and can even be a constexpr variable, because it never allocates.
+        -- A resizing container that owns a new[] buffer (like IntArray) works inside constexpr functions since C++20, but
+           cannot be a constexpr variable (its buffer must be freed before the evaluation ends, like std::vector).
+        -- static_assert(testFn()) tests the container: a resize that forgets delete[] ("allocated storage has not been
+           deallocated") or an out-of-bounds operator[] ("outside the bounds") is a compile error.
+        -- (Example: 23_4_Container_classes/constexpr_container_classes.cpp)
 
 6 — std::initializer_list
         Class initialization using std::initializer_list
@@ -199,3 +238,15 @@
             -- This means elements can never be modified, and more critically, elements CANNOT be moved out of a std::initializer_list!
             -- Attempting to move from an element in std::initializer_list will silently invoke the copy constructor instead.
             -- Consequently, containers of move-only types (such as std::vector<std::unique_ptr<T>>) cannot be initialized using std::initializer_list syntax! Attempting to do so results in a compilation error because std::unique_ptr cannot be copied.
+
+    std::initializer_list and constexpr
+        -- size(), begin() and end() are constexpr since C++14, so list constructors can be constexpr; std::max({ 4, 9, 2 }) and
+           std::min are constexpr too (C++14).
+        -- A constexpr std::initializer_list at namespace scope is fine (its backing array has static storage).
+        -- The list-constructor preference is resolved at compile time: static_assert(IntArray{ 5 }.length() == 1) and
+           static_assert(IntArray(5).length() == 5).
+        -- Constant evaluation enforces the classic traps:
+               -- elements are const: writing through const_cast is an error ("modifying a const object")
+               -- the backing array dies with the full-expression: a std::initializer_list stored in a member and used later
+                  is a compile error (silent dangling at runtime)
+        -- (Example: 23_5_std_initializer_list/3_constexpr_initializer_list.cpp)

@@ -107,6 +107,19 @@
         -- The downside is, of course, that all of the details about the function’s parameters types and return type are hidden, 
            so it’s easier to make a mistake when making a call with the function, or using its return value.
 
+    Function pointers and constexpr
+        -- A function's address is a constant expression, so a function pointer can be constexpr (C++11):
+               constexpr int (*fcnPtr)(int){ &square };
+               static_assert(fcnPtr(3) == 9);           // works if square is constexpr
+        -- A constexpr pointer to a non-constexpr function is allowed (the address is constant), but calling it at compile
+           time is an error ("call to non-constexpr function").
+        -- Callbacks work at compile time: a constexpr selectionSort taking bool (*)(int, int) can sort a std::array inside
+           static_assert. A constexpr std::array of function pointers is a compile-time dispatch table.
+        -- Default arguments are still not applied through a function pointer, at compile time as at runtime.
+        -- std::function is NOT a literal type, so it cannot be used in constant expressions. For compile-time callbacks use
+           function pointers, (constexpr) lambdas, or a template parameter.
+        -- (Example: 20_1_Function_Pointers/4_constexpr_function_pointers.cpp)
+
 2 — The stack and the heap
     The memory segments:
     The code segment (also called a text segment) : 
@@ -190,6 +203,13 @@
            Consequently, this memory can be accessed directly through a variable.
         -- Because the stack is relatively small, it is generally not a good idea to do anything that 
            eats up lots of stack space. This includes allocating or copying large arrays or other memory-intensive structures.
+
+    Compile-time evaluation and the stack/heap
+        -- Constant evaluation runs inside the compiler, not on the program's call stack, so there is no stack overflow at
+           compile time. Deep recursion is stopped by compiler limits instead (Section 3, constexpr recursion).
+        -- Heap memory can be used during constant evaluation since C++20 (new/delete, std::vector), but it must be freed
+           before the evaluation ends ("transient allocation", Chapter 19). The result of a constexpr variable never lives
+           on the heap.
     
 3 — Recursion
     Recursive termination conditions
@@ -226,6 +246,20 @@
 
         Generally favor iteration over recursion, except when recursion really makes sense.
 
+    Recursion and constexpr
+        -- Recursion is allowed in constexpr functions since C++11 (where it was the only way to loop); loops since C++14.
+        -- No stack overflow at compile time; the compiler enforces limits and reports an error:
+               -- depth: GCC -fconstexpr-depth (default 512): "constexpr evaluation depth exceeds maximum of 512".
+                  A missing termination condition hits this limit.
+               -- work : GCC -fconstexpr-ops-limit (default 33554432): "constexpr evaluation operation count exceeds limit".
+                  Naive recursive fibonacci(80) hits it.
+        -- GCC caches results of constexpr calls it has already evaluated (seen on g++ 11 and GCC 14): depth(600) passes after
+           depth(500) was evaluated. Do not rely on this.
+        -- Memoization at compile time: use a local std::array as the cache. A mutable static local is an error in a constexpr
+           function before C++23; C++23 (P2242) allows declaring it but not evaluating it; C++23 (P2647) allows static
+           constexpr locals (read-only tables).
+        -- (Example: 20_3_Recursion/4_constexpr_recursion_and_limits.cpp)
+
 4 — Command line arguments
     Command line arguments are optional string arguments that are passed by the operating system to the program when it is 
     launched. The program can then use them as input (or ignore them). Much like function parameters provide a way for a 
@@ -234,12 +268,14 @@
 
     Using command line arguments
         argc is an integer parameter containing a count of the number of arguments passed to the program 
-        (think: argc = argument count). argc will always be at least 1, because the first argument is always the name of 
-        the program itself. Each command line argument the user provides will cause argc to increase by 1.
+        (think: argc = argument count). argc is usually at least 1, because the first argument is normally the name of
+        the program itself. (The standard only guarantees argc >= 0: a program started with an empty argument list gets
+        argc == 0.) Each command line argument the user provides will cause argc to increase by 1.
 
         argv is where the actual argument values are stored (think: argv = argument values, though the proper name is 
         “argument vectors”). Although the declaration of argv looks intimidating, argv is really just a C-style array of 
-        char pointers (each of which points to a C-style string). The length of this array is argc.
+        char pointers (each of which points to a C-style string). The array has argc + 1 elements: argv[argc] is always a
+        null pointer.
 
         NOTE : We cannot use a range-based for-loop to iterate through argv, since range-based for-loops don’t work on 
                decayed C-style arrays.
@@ -252,5 +288,13 @@
         -- std::stringstream: works much like std::cin to extract values using operator>>.
         -- std::stoi / std::stod (from <string>): simple conversion functions that throw std::invalid_argument or std::out_of_range if conversion fails.
         -- std::from_chars (since C++17, in <charconv>): modern, non-allocating, non-throwing, locale-independent, high-performance conversion.
+
+    Testing argument parsing at compile time
+        -- argc and argv exist only at runtime, so they can never be constexpr. But a parser taking std::string_view and
+           returning std::optional<int> can be constexpr: static_assert tests it (valid, invalid, overflow), and main() calls
+           the same function on argv[i].
+        -- std::stoi and std::stringstream are never constexpr. std::from_chars (and std::to_chars) for INTEGERS is constexpr
+           since C++23 (P2291, __cpp_lib_constexpr_charconv >= 202207L, GCC 13+); floating-point versions are not.
+        -- (Example: 20_4_Command_line_arguments/3_constexpr_argument_parsing.cpp)
     
         

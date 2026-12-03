@@ -88,10 +88,17 @@ While simple composition uses direct value members (constructed and destroyed au
 > [!IMPORTANT]
 > The defining criterion of composition is that **the class manages its parts internally without requiring the user of the class to manage anything**.
 
+### Composition and `constexpr`
+
+- A class composed of literal-type members, with a `constexpr` constructor, is itself a literal type, so the whole and its parts can be created at compile time: `constexpr Creature orc{ "orc", { 4, 7 } };`.
+- Member functions that forward to the parts (`moveTo`, `location`) can be `constexpr`.
+- Since C++20 the whole may own a **heap-allocated part** during constant evaluation (`constexpr` `new`/`delete` and destructor, [Chapter 19](../19_Dynamic_Allocation_%28_Under_Construction_%29_/Readme.md)). A whole that forgets to delete its part is a compile error (*"allocated storage has not been deallocated"*), so constant evaluation checks that the composition manages its parts.
+
 ### 📁 Code Examples for Section 2
 - [`23_1_Composition/Point2D.hpp`](file:///home/prashanth/Learnings/learncpp/OOPs/23_Object_Relationships/23_1_Composition/Point2D.hpp): Defines a 2D coordinate class used as a modular component.
 - [`23_1_Composition/Creature.hpp`](file:///home/prashanth/Learnings/learncpp/OOPs/23_Object_Relationships/23_1_Composition/Creature.hpp): Demonstrates direct member composition where `Creature` composes `Point2D`, managing its creation and destruction.
 - [`23_1_Composition/main.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/23_Object_Relationships/23_1_Composition/main.cpp): Interactive driver demonstrating how the composed `Creature` encapsulates and operates on its internal `Point2D` component.
+- [`23_1_Composition/2_constexpr_composition.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/23_Object_Relationships/23_1_Composition/2_constexpr_composition.cpp): Whole and part created and modified at compile time, a C++20 composition owning a heap part with deep copy, and the leak error when the whole does not delete its part.
 
 ---
 
@@ -169,9 +176,24 @@ std::cout << teachers[0].get().getName() << '\n';
 > [!WARNING]
 > When creating a `std::reference_wrapper`, **never wrap an anonymous temporary object**! Anonymous temporaries are destroyed at the end of the full expression, leaving the `reference_wrapper` dangling.
 
+### Aggregation and `constexpr`
+
+- For a `constexpr` **object**, pointer/reference members must be constant expressions, so the parts must have static storage duration:
+
+```cpp
+constexpr Teacher g_teacher{ 5 };
+constexpr Department g_dept{ &g_teacher };   // OK: address of a static object
+// inside a function: constexpr Department d{ &local };   // error: not a constant expression
+```
+
+- Inside a `constexpr` function, wholes and parts can all be locals (they live during the same evaluation), and one part can be shared by several wholes.
+- Returning the address of a local (a dangling aggregation) is a compile error in a constant expression.
+- `std::reference_wrapper`, `std::ref` and `std::cref` are `constexpr` since **C++20** (P1032); in C++17 they are not literal.
+
 ### 📁 Code Examples for Section 3
 - [`23_2_Aggregation/1_aggregation.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/23_Object_Relationships/23_2_Aggregation/1_aggregation.cpp): Demonstrates `Teacher` and `Department` aggregation, showing that destroying the `Department` does not affect the lifetime of the `Teacher`.
 - [`23_2_Aggregation/2_reference_wrapper.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/23_Object_Relationships/23_2_Aggregation/2_reference_wrapper.cpp): Demonstrates storing non-null, assignable references in `std::vector` using `std::reference_wrapper<const Teacher>`.
+- [`23_2_Aggregation/3_constexpr_aggregation_and_reference_wrapper.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/23_Object_Relationships/23_2_Aggregation/3_constexpr_aggregation_and_reference_wrapper.cpp): `constexpr` aggregation through pointers and references to static objects, shared parts, C++20 `constexpr std::reference_wrapper`, and errors for pointing at a local and for a dangling part.
 
 ---
 
@@ -261,9 +283,16 @@ public:
 | **Directionality** | Unidirectional | Unidirectional | Uni/Bidirectional | Unidirectional |
 | **Relationship Verb** | **Part-of** | **Has-a** | **Uses-a** | **Depends-on** |
 
+### Association and `constexpr`
+
+- **Reflexive associations** (a course and its prerequisite course, linked list nodes) can be built from `constexpr` globals, because each global's address is a constant, and walked by a `constexpr` function.
+- **Bidirectional associations** (Doctor ↔ Patient) work between locals inside a `constexpr` function.
+- **Indirect associations** (linking by index or ID) are the most `constexpr`-friendly: indices have no lifetime rules.
+
 ### 📁 Code Examples for Section 4
 - [`23_3_Association/1_association.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/23_Object_Relationships/23_3_Association/1_association.cpp): Implements a bidirectional association between `Driver` and `Car`, demonstrating reciprocal pointer tracking without lifetime ownership.
 - [`23_3_Association/2_dependencies.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/23_Object_Relationships/23_3_Association/2_dependencies.cpp): Demonstrates transient dependencies (parameters and streaming operators) versus persistent associations (member pointers).
+- [`23_3_Association/3_constexpr_association.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/23_Object_Relationships/23_3_Association/3_constexpr_association.cpp): A compile-time reflexive association chain, a bidirectional Doctor/Patient association in a `constexpr` function, and indirect association by index.
 
 ---
 
@@ -305,11 +334,21 @@ When implementing custom container classes:
 > [!TIP]
 > **Use Standard Containers**: Always prefer standard library containers like `std::vector` over writing custom container classes. Standard library containers are thoroughly tested, highly optimized, exception-safe, and seamlessly compatible with standard algorithms and iterators.
 
+### Container Classes and `constexpr`
+
+| Container design | `constexpr` support |
+|---|---|
+| Fixed capacity (member array + size) | Fully `constexpr` since C++14/17; can be a `constexpr` variable (never allocates) |
+| Resizing, owns a `new[]` buffer (like `IntArray`) | Inside `constexpr` functions since C++20; **not** a `constexpr` variable (buffer must be freed, like `std::vector`) |
+
+- `static_assert(testFn())` tests the container: a `resize()` that forgets `delete[]` (*"allocated storage has not been deallocated"*) or an out-of-bounds `operator[]` (*"outside the bounds"*) is a compile error.
+
 ### 📁 Code Examples for Section 5
 - [`23_4_Container_classes/GenericArray.hpp`](file:///home/prashanth/Learnings/learncpp/OOPs/23_Object_Relationships/23_4_Container_classes/GenericArray.hpp): Full template implementation of a custom dynamic array container class supporting memory reallocation, resizing, insertion, removal, and initializer lists.
 - [`23_4_Container_classes/GenericArray_improved.hpp`](file:///home/prashanth/Learnings/learncpp/OOPs/23_Object_Relationships/23_4_Container_classes/GenericArray_improved.hpp): Enhanced template implementation incorporating copy-and-swap idioms and stronger exception safety considerations.
 - [`23_4_Container_classes/main.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/23_Object_Relationships/23_4_Container_classes/main.cpp): Practical driver demonstrating container reallocation, bounds resizing, element loading, and printing.
 - [`23_4_Container_classes/complete_test_suite.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/23_Object_Relationships/23_4_Container_classes/complete_test_suite.cpp): Comprehensive test suite validating copy constructors, assignment operators, self-assignment guards, and edge-case indexing.
+- [`23_4_Container_classes/constexpr_container_classes.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/23_Object_Relationships/23_4_Container_classes/constexpr_container_classes.cpp): A fully `constexpr` fixed-capacity `FixedVector` (list constructor, insert, erase, sort) as a `constexpr` variable, a C++20 resizing `IntArray` tested with `static_assert`, and leak / out-of-bounds errors.
 
 ---
 
@@ -411,6 +450,25 @@ std::vector<Widget> vec{ std::move(w1), std::move(w2) }; // Invokes COPY constru
 > 1. Elements **cannot be moved out** of an initializer list; attempting to move them silently falls back to copy construction.
 > 2. Containers of **move-only types** (such as `std::vector<std::unique_ptr<T>>`) **cannot** be initialized using initializer list braces (`{}`). Attempting to do so triggers a compilation error because `std::unique_ptr` copy operations are deleted. Use `.push_back(std::move(ptr))` or `.emplace_back(...)` instead.
 
+### `std::initializer_list` and `constexpr`
+
+- `size()`, `begin()` and `end()` are `constexpr` since **C++14**, so list constructors can be `constexpr`; `std::max({ 4, 9, 2 })` and `std::min` are `constexpr` too (C++14).
+- A `constexpr std::initializer_list` at namespace scope is fine (its backing array has static storage).
+- The list-constructor preference is resolved at compile time:
+
+```cpp
+static_assert(IntArray(5).length() == 5);    // IntArray(int)
+static_assert(IntArray{ 5 }.length() == 1);  // IntArray(std::initializer_list<int>)
+```
+
+Constant evaluation enforces the classic traps:
+
+| Trap | Compile-time result |
+|---|---|
+| Writing an element through `const_cast` | ❌ *"modifying a const object ... is not allowed in a constant expression"* |
+| Storing a `std::initializer_list` in a member and using it later | ❌ the backing array died with the full-expression (*"accessing ... outside its lifetime"*); silent dangling at runtime |
+
 ### 📁 Code Examples for Section 6
 - [`23_5_std_initializer_list/1_initializer_list_gotchas.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/23_Object_Relationships/23_5_std_initializer_list/1_initializer_list_gotchas.cpp): Demonstrates list constructor resolution vs direct constructor initialization (`SimpleArray(5)` vs `SimpleArray{5}`), vector comparison, element iteration, and the list assignment operator.
 - [`23_5_std_initializer_list/2_initializer_list_const_trap.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/23_Object_Relationships/23_5_std_initializer_list/2_initializer_list_const_trap.cpp): Demonstrates that `std::initializer_list` elements are `const T`, why moving silently copies, and why move-only types (`std::unique_ptr`) fail with list initialization.
+- [`23_5_std_initializer_list/3_constexpr_initializer_list.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/23_Object_Relationships/23_5_std_initializer_list/3_constexpr_initializer_list.cpp): `constexpr` list constructors, list vs non-list constructor preference proven with `static_assert`, `std::max({...})`, and the const-element and dangling-backing-array errors.

@@ -124,8 +124,19 @@ Derived d;
 
 The derived class often references, manipulates, and relies upon variables and member functions inherited from the base class, but the base class knows nothing about the derived class. Instantiating the base class first ensures all base members and invariants are **fully initialized and ready for use** by the time the derived constructor body executes.
 
+### Order of Construction at Compile Time (`constexpr`)
+
+The order is the same during constant evaluation. With `constexpr` constructors (C++11/14) and `constexpr` destructors (C++20) that log into an array, `static_assert` proves it:
+
+```cpp
+constexpr Log g_log{ runChain() };   // creates and destroys a C (C : B : A)
+static_assert(g_log.events[0] == 'A' && g_log.events[2] == 'C');   // base first
+static_assert(g_log.events[3] == 'c' && g_log.events[5] == 'a');   // reverse order
+```
+
 ### 📁 Code Examples for Section 3
 - [`24_1_Order_of_construction_of_derived_classes/1_order_of_constructors.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/24_Inheritance/24_1_Order_of_construction_of_derived_classes/1_order_of_constructors.cpp): Demonstrates the step-by-step phased execution order of base and derived constructors.
+- [`24_1_Order_of_construction_of_derived_classes/2_constexpr_order_of_construction.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/24_Inheritance/24_1_Order_of_construction_of_derived_classes/2_constexpr_order_of_construction.cpp): Proves construction (base first) and destruction (reverse) order of an inheritance chain with `static_assert`, using `constexpr` constructors and C++20 `constexpr` destructors.
 
 ---
 
@@ -225,10 +236,32 @@ public:
 - Default, copy, and move constructors are not inherited; they are generated or handled according to standard class rules.
 - If Derived defines a custom constructor with the exact same signature as a Base constructor, the Derived version takes precedence.
 
+### `constexpr` Constructors in Derived Classes
+
+- A derived `constexpr` constructor calls its base constructor in the member initializer list, as usual. That base constructor must be `constexpr` too, and every base must be a literal type, or no `constexpr` object can be made.
+  - **C++20 and earlier:** a `constexpr` constructor calling a non-`constexpr` base constructor is an error at its definition (*"call to non-constexpr function"*).
+  - **C++23** (P2448): the definition is allowed, but a `constexpr` object still cannot be created with it.
+- Inherited constructors (`using Base::Base;`) keep the base constructor's `constexpr` and `explicit` properties. Derived members get their default member initializers.
+
+#### Aggregates with Base Classes (C++17)
+
+A class with public, non-virtual bases and no user-declared constructors or virtual functions is still an **aggregate**. The base is initialized first:
+
+```cpp
+struct Point2D { int x{}; int y{}; };
+struct Point3D : Point2D { int z{}; };
+
+constexpr Point3D p1{ { 1, 2 }, 3 };   // base, then own members
+constexpr Point3D p2{ 1, 2, 3 };       // brace elision
+constexpr Point3D p3{ .z = 3 };        // C++20 designated: own members only, base value-initialized
+// constexpr Point3D bad{ .x = 1, .z = 3 };   // error: "has no non-static data member named 'x'"
+```
+
 ### 📁 Code Examples for Section 4
 - [`24_2_Constructors_n_initialization_of_derived_classes/1_initialization_of_classes_in_inheritance.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/24_Inheritance/24_2_Constructors_n_initialization_of_derived_classes/1_initialization_of_classes_in_inheritance.cpp): Demonstrates initializing base class members by explicitly invoking base constructors in the derived member initializer list.
 - [`24_2_Constructors_n_initialization_of_derived_classes/2_inheritance_chain.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/24_Inheritance/24_2_Constructors_n_initialization_of_derived_classes/2_inheritance_chain.cpp): Demonstrates multi-level constructor cascading across an inheritance chain and verifies destruction order.
 - [`24_2_Constructors_n_initialization_of_derived_classes/3_inheriting_constructors.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/24_Inheritance/24_2_Constructors_n_initialization_of_derived_classes/3_inheriting_constructors.cpp): Demonstrates C++11 inheriting constructors using `using Base::Base;`, eliminating boilerplate forwarding constructors.
+- [`24_2_Constructors_n_initialization_of_derived_classes/4_constexpr_derived_constructors.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/24_Inheritance/24_2_Constructors_n_initialization_of_derived_classes/4_constexpr_derived_constructors.cpp): `constexpr` constructors through an inheritance chain, `constexpr` inherited constructors, C++17 aggregates with a base class and the designated-initializer limit, and the errors for a non-`constexpr` base constructor.
 
 ---
 
@@ -422,6 +455,19 @@ public:
 };
 ```
 
+### Proving Lookup Rules with `constexpr`
+
+Name lookup, hiding and overload resolution happen at compile time, so `constexpr` functions that return "which function ran" let `static_assert` document them:
+
+```cpp
+static_assert(Hiding{}.print(5) == 3);         // Derived::print(double) hides Base::print(int)
+static_assert(Hiding{}.Base::print(5) == 1);   // qualified call finds the base overload
+static_assert(Unhiding{}.print(5) == 1);       // using Base::print; brings it back
+static_assert(describe(Extending{}) == 101);   // base friend reached via static_cast<const Base&>
+```
+
+- A derived `= delete` function or a member made private with a using-declaration ([Section 8](#8--hiding-inherited-functionality)) is rejected at compile time, but the base version is still reachable through `Base::` or a `Base&`.
+
 ### 📁 Code Examples for Section 7
 - [`24_4_Calling_inherited_functions_n_overriding_behavior/1_calling_base_class_function.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/24_Inheritance/24_4_Calling_inherited_functions_n_overriding_behavior/1_calling_base_class_function.cpp): Demonstrates directly invoking inherited base member functions on derived objects.
 - [`24_4_Calling_inherited_functions_n_overriding_behavior/2_calling_base_class_function.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/24_Inheritance/24_4_Calling_inherited_functions_n_overriding_behavior/2_calling_base_class_function.cpp): Demonstrates redefining a member function in a derived class.
@@ -430,6 +476,7 @@ public:
 - [`24_4_Calling_inherited_functions_n_overriding_behavior/5_overload_resolution_in_derived.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/24_Inheritance/24_4_Calling_inherited_functions_n_overriding_behavior/5_overload_resolution_in_derived.cpp): Illustrates how derived class functions hide base class overloads during name lookup.
 - [`24_4_Calling_inherited_functions_n_overriding_behavior/6_overload_resolution_in_derived.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/24_Inheritance/24_4_Calling_inherited_functions_n_overriding_behavior/6_overload_resolution_in_derived.cpp): Explores compiler resolution choices when base and derived share function names.
 - [`24_4_Calling_inherited_functions_n_overriding_behavior/7_overload_resolution_in_derived.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/24_Inheritance/24_4_Calling_inherited_functions_n_overriding_behavior/7_overload_resolution_in_derived.cpp): Demonstrates bringing hidden base overloads back into scope using `using Base::function;`.
+- [`24_4_Calling_inherited_functions_n_overriding_behavior/8_constexpr_name_hiding_and_base_calls.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/24_Inheritance/24_4_Calling_inherited_functions_n_overriding_behavior/8_constexpr_name_hiding_and_base_calls.cpp): Name hiding, `using Base::print`, `Base::` calls, base friends via upcast, deleted and access-changed members, all checked with `static_assert`.
 
 ---
 
@@ -592,6 +639,15 @@ In a standard diamond hierarchy, the bottom class receives **two separate copies
 > - Standard library implementations (such as `std::iostream`, which multiply inherits from `std::istream` and `std::ostream`).
 > - Lightweight mixin utility classes.
 
+### Multiple Inheritance, Mixins, and `constexpr`
+
+- Non-virtual multiple inheritance works in `constexpr`. Bases are constructed in declaration order, and converting a `Derived*` to its second base adjusts the pointer; the round trip with `static_cast` can be checked by `static_assert`.
+- Ambiguous names are still compile errors; qualify them (`d.Left::id()`).
+- CRTP mixins use `static_cast<const Derived&>(*this)`, which is a constant expression, so mixin code can be `constexpr`.
+- **Empty base optimization (EBO):** an empty base (such as a stateless mixin) takes no space, so `static_assert(sizeof(Price) == sizeof(int))` holds. C++20 `[[no_unique_address]]` does the same for an empty **member**.
+- Virtual inheritance blocks `constexpr` constructors up to C++23 (C++26 P3533 lifts it): [Chapter 25](../25_Virtual_Functions/Readme.md).
+
 ### 📁 Code Examples for Section 9
 - [`24_6_Multiple_inheritance/1_multiple_inheritance.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/24_Inheritance/24_6_Multiple_inheritance/1_multiple_inheritance.cpp): Demonstrates basic syntax for multiple inheritance and constructor invocation order.
 - [`24_6_Multiple_inheritance/2_multiple_inheritance_ambiguity.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/24_Inheritance/24_6_Multiple_inheritance/2_multiple_inheritance_ambiguity.cpp): Demonstrates resolving member function naming collisions between multiple base classes using explicit scope resolution.
+- [`24_6_Multiple_inheritance/3_constexpr_multiple_inheritance_and_mixins.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/24_Inheritance/24_6_Multiple_inheritance/3_constexpr_multiple_inheritance_and_mixins.cpp): `constexpr` multiple inheritance with pointer adjustment, ambiguity, CRTP mixins, empty base optimization and C++20 `[[no_unique_address]]`.
