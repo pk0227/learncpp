@@ -9,7 +9,7 @@
         ✅ Benefits:
             • ⚡ Performance: faster, smaller binaries
             • 🛡️ Predictability: compiler errors if evaluation fails
-            • ✅ Safety: undefined behavior prevented
+            • ✅ Safety: core-language UB during compile-time evaluation is a compile error
             • 🐛 Quality: catch bugs early
 
     🔹 2 — CORE FEATURES IN C++
@@ -23,7 +23,8 @@
     🔹 3 — CONSTANT EXPRESSIONS
     -------------------------------------------------------------
         ✅ Expression evaluatable at compile-time
-        ✅ Must consist of literals, constexpr objects, operators, and constexpr function calls
+        ✅ Must consist of literals, constexpr objects, const integral/enum variables with constant
+           initializers, operators, and constexpr function calls
         ❌ Non-constant expressions: runtime variables or non-constexpr function calls
 
     🔹 4 — CONST vs CONSTEXPR VARIABLES
@@ -65,11 +66,12 @@
 
         Usage:
             int m1{ max(5,6) };             // ✅ runtime
-            const int m2{ max(5,6) };       // ✅ runtime
+            const int m2{ max(5,6) };       // ✅ runtime (max not constexpr)
             constexpr int m3{ max(5,6) };   // ❌ error
 
-            int m4{ cmax(5,6) };            // ✅ runtime
-            const int m5{ cmax(5,6) };      // ✅ runtime
+            int m4{ cmax(5,6) };            // ✅ runtime OR compile-time (compiler's choice)
+            const int m5{ cmax(5,6) };      // ✅ COMPILE-TIME: const integral init is tried at compile-time
+                                            //    → m5 usable in constant expressions
             constexpr int m6{ cmax(5,6) };  // ✅ compile-time
 
     🔹 7 — CONSTANT EXPRESSION RULES
@@ -78,7 +80,9 @@
             • Literals: 5, 1.2
             • Operators on constant expressions
             • sizeof(...)
-            • const integral variables with constant initializers (legacy)
+            • const integral/enum variables with constant initializers (C++98 rule)
+            • new/delete if freed in the same evaluation (C++20)
+            • unevaluated throw (e.g. in the untaken branch of ?:)
             • constexpr variables
             • constexpr function calls (with constant arguments)
 
@@ -86,9 +90,12 @@
             • Non-const variables
             • const non-integral (e.g., const double)
             • Non-constexpr function returns
-            • Function parameters
+            • Function parameters where a constant expression is required in the body
             • std::cout, std::cin
-            • new, delete, throw, typeid
+            • new without matching delete (non-transient allocation)
+            • EVALUATED throw (until C++26), any UB, uninitialized reads
+            • reinterpret_cast, volatile reads, mutable member of constexpr object
+            • typeid comparison before C++23 (type_info::operator== not constexpr)
 
     🔹 8 — EVALUATION TIMING
     -------------------------------------------------------------
@@ -114,6 +121,10 @@
         ✅ constexpr enforces compile-time usability
         ⚡ Compile-time evaluation requires values always known at compile-time
         🛑 Compiler errors occur if compile-time requirements not met
+        ✅ const int/enum + constant init → usable in constant expressions; const double → NEVER
+        ✅ Header globals: inline constexpr (C++17) = one object; plain constexpr = copy per .cpp
+        ✅ Lookup tables in functions: static constexpr (plain constexpr local is rebuilt + can dangle)
+        ✅ is_constant_evaluated(): true for constexpr/const-int/static/global init, false for plain locals
 
 =================================================================
 📘 C++ STRINGS: std::string & std::string_view
@@ -174,6 +185,8 @@
     🔹 7 — CONSTEXPR STRINGS
     -------------------------------------------------------------
         ❌ constexpr std::string NOT supported in C++17/earlier
+        ✅ C++20: std::string usable INSIDE constexpr functions (transient; needs GCC 12+ libstdc++)
+        ⚠️ constexpr std::string VARIABLE: only if it owns no heap memory (empty) → not portable
         ✅ Use std::string_view for compile-time strings
 
     🔹 8 — BEST PRACTICES

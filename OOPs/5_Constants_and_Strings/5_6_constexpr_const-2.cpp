@@ -6,10 +6,13 @@
  * - If given constant expressions as arguments, evaluates at compile-time
  * - Can still be called with runtime values (evaluates at runtime then)
  * 
- * REQUIREMENTS:
- * - All variables inside must be constexpr or literal types
- * - All function calls inside must be constexpr
- * - Return value must be evaluable at compile-time (when args are constexpr)
+ * REQUIREMENTS (for a call that is evaluated at compile-time):
+ * - The arguments must be constant expressions
+ * - Every function called DURING that evaluation must be constexpr
+ * - Nothing evaluated may be undefined behavior, I/O, or another non-constant operation
+ * - Local variables do NOT have to be constexpr (they may be ordinary, even modified in loops);
+ *   before C++23 they must have literal types (int, double, aggregates, classes with constexpr ctors...)
+ * (Full rules: F_Constexpr_functions)
  * 
  * BENEFITS:
  * - Compile-time computation = zero runtime cost
@@ -22,7 +25,7 @@
 // constexpr function: Can execute at compile-time OR runtime
 constexpr double calcCircumference(double radius)
 {
-    // All variables must be constexpr or compile-time evaluable
+    // constexpr is not required here (a plain local would also work), but it documents that pi is a fixed constant
     constexpr double pi { 3.14159265359 };
     
     // Formula: C = 2πr

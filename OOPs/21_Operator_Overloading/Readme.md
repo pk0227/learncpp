@@ -10,7 +10,7 @@ Operator overloading is a feature of C++ that allows user-defined types (classes
 3. [3 — Overloading Operators Using Normal Functions](#3--overloading-operators-using-normal-functions)
 4. [4 — Overloading the I/O Operators](#4--overloading-the-io-operators)
 5. [5 — Overloading Operators Using Member Functions](#5--overloading-operators-using-member-functions)
-6. [6 — Overloading Unary Operators +, -, and !](#6--overloading-unary-operators---and-)
+6. [6 — Overloading Unary Operators +, -, and !](#6--overloading-unary-operators----and-)
 7. [7 — Overloading the Comparison Operators](#7--overloading-the-comparison-operators)
 8. [8 — Overloading the Increment and Decrement Operators](#8--overloading-the-increment-and-decrement-operators)
 9. [9 — Overloading the Subscript Operator](#9--overloading-the-subscript-operator)
@@ -142,10 +142,24 @@ Cents operator+(int val, const Cents& c)
 > [!TIP]
 > **Implementing operators using other operators**: It is often possible and recommended to implement overloaded operators in terms of other overloaded operators (such as implementing `int + Cents` in terms of `Cents + int`, or `!=` in terms of `!(==)`). Do so whenever it reduces boilerplate and keeps logic centralized.
 
+### Constexpr Operators and User-Defined Literals
+- Overloaded operators are ordinary functions, so they can be `constexpr`: friend (including **hidden friends** defined inside the class), normal and member forms alike. They then work in `static_assert` and `constexpr` variables, and still work at runtime. Operators that modify their operand (`+=`, `++`) can be `constexpr` too (C++14).
+- **User-defined literals** are operator overloads too. `consteval` (C++20) literal operators also **validate** the literal at compile-time:
+```cpp
+constexpr long double operator""_km(long double km) { return km * 1000.0L; }   // 2.5_km == 2500.0L
+consteval unsigned char operator""_byte(unsigned long long n)
+{
+    if (n > 255) throw "byte literal out of range";                         // 300_byte: compile error
+    return static_cast<unsigned char>(n);
+}
+```
+- Standard literals (`s`, `sv`, `ms`, `h`, ...) are `constexpr` where the type allows it: `constexpr auto timeout{ 1500ms };`.
+
 ### 📁 Code Examples for Section 2
 - [`21_1_Overloading_arithmetic_operators_with_friend_functions/1_operator_overload_friend_function_outside_class.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/21_Operator_Overloading/21_1_Overloading_arithmetic_operators_with_friend_functions/1_operator_overload_friend_function_outside_class.cpp): Demonstrates declaring an arithmetic friend `operator+` inside class `Cents` and providing its definition outside the class.
 - [`21_1_Overloading_arithmetic_operators_with_friend_functions/2_operator_overload_friend_function_inside_class.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/21_Operator_Overloading/21_1_Overloading_arithmetic_operators_with_friend_functions/2_operator_overload_friend_function_inside_class.cpp): Demonstrates inline definition of friend `operator+` directly within the class declaration.
 - [`21_1_Overloading_arithmetic_operators_with_friend_functions/3_minmax_example.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/21_Operator_Overloading/21_1_Overloading_arithmetic_operators_with_friend_functions/3_minmax_example.cpp): Demonstrates overloading `operator+` between multiple `MinMax` objects and combining them with primitive values.
+- [`21_1_Overloading_arithmetic_operators_with_friend_functions/4_constexpr_operators_and_user_defined_literals.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/21_Operator_Overloading/21_1_Overloading_arithmetic_operators_with_friend_functions/4_constexpr_operators_and_user_defined_literals.cpp): Hidden-friend, normal and member `constexpr` operators (`+`, unary `-`/`!`, `+=`, prefix/postfix `++`) checked with `static_assert`, a non-`constexpr` `operator<<`, `constexpr` and `consteval` user-defined literals, and `std::chrono`/`string_view` literals.
 
 ---
 
@@ -241,6 +255,10 @@ If an input stream enters failure mode (`failbit`), all subsequent extractions w
 - When `std::cin` fails syntactically (e.g., trying to read the character `'a'` into an `int`), `std::cin` automatically enters failure mode (`std::ios_base::failbit`).
 - However, if the user inputs syntactically valid numbers that are **semantically invalid** (e.g., entering negative numbers where only positive numbers are valid), `std::cin` will not enter failure mode automatically.
 - To handle this, explicitly check the extracted values and call `in.setstate(std::ios_base::failbit);` when semantically invalid input is detected.
+
+### Why I/O Operators Are Not Constexpr
+> [!NOTE]
+> `operator<<` / `operator>>` should **not** be `constexpr`: `std::ostream`/`std::istream` are not literal types and their operations are not `constexpr`. g++ 11 rejects the declaration; g++ 14 accepts it under C++23 P2448, but it can never be evaluated at compile-time.
 
 ### 📁 Code Examples for Section 4
 - [`21_3_Overloading_I_O_operators/insertion_extraction_operator_overload.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/21_Operator_Overloading/21_3_Overloading_I_O_operators/insertion_extraction_operator_overload.cpp): Demonstrates overloading `operator<<` and `operator>>` for `Point`, implementing stream chaining, transactional assignment, and `failbit` error signaling.
@@ -385,8 +403,30 @@ struct Item
 };
 ```
 
+### Constexpr Comparisons
+- Defaulted `operator==` and `operator<=>` are implicitly `constexpr` and `noexcept` when the members' comparisons are.
+
+> [!WARNING]
+> A **user-written** `operator<=>` does **not** generate `operator==` (*"no match for 'operator=='"*). Default or write `operator==` separately (`==` can often be implemented faster than `<=>`, e.g. by comparing sizes first). Only a **defaulted** `<=>` brings a defaulted `==`.
+
+```cpp
+struct Version
+{
+    int major{}, minor{};
+    constexpr std::strong_ordering operator<=>(const Version& o) const
+    {
+        if (auto c{ major <=> o.major }; c != 0) return c;
+        return minor <=> o.minor;
+    }
+    bool operator==(const Version&) const = default;   // needed: a user-written <=> gives no ==
+};
+static_assert(Version{ 1, 2 } < Version{ 1, 3 });
+```
+- Because comparisons are `constexpr`, C++20 `constexpr` algorithms can sort user-defined types at compile-time.
+
 ### 📁 Code Examples for Section 7
 - [`21_6_Overloading_comparison_operators/1_comparision_operators.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/21_Operator_Overloading/21_6_Overloading_comparison_operators/1_comparision_operators.cpp): Demonstrates implementing comparison operators (`==`, `!=`, `<`, `>`, `<=`, `>=`) using friend functions and cascading operator logic.
+- [`21_6_Overloading_comparison_operators/2_constexpr_comparisons_and_spaceship.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/21_Operator_Overloading/21_6_Overloading_comparison_operators/2_constexpr_comparisons_and_spaceship.cpp): Defaulted `<=>` giving all six comparisons (constexpr and noexcept), a user-written `<=>` returning `std::strong_ordering` with a separately defaulted `==`, the missing-`==` error, and `std::sort` on user types at compile-time.
 
 ---
 
@@ -511,12 +551,20 @@ public:
 - **Prior to C++23**: `operator[]` was strictly limited to taking a single parameter. Indexing a 2D matrix directly via `matrix[row, col]` was not supported (the comma was evaluated as the comma operator). Developers had to use `operator()(row, col)` instead.
 - **In C++23**: C++ added support for **multidimensional subscript operators**, allowing `matrix[row, col]` to take multiple comma-separated arguments directly.
 
+### Constexpr `operator[]`
+- The const/non-const `operator[]` pair can be `constexpr`. An out-of-range index during constant evaluation is UB, so the compiler must reject it: a bad **constant** index is a compile error instead of silent corruption.
+- **C++23** (GCC 12/13+): multidimensional `operator[](row, col)`; `static operator[]` for stateless types; and **deducing `this`** replaces the const/non-const pair with **one** function:
+```cpp
+constexpr auto& operator[](this auto& self, std::size_t i) { return self.data[i]; }
+```
+
 ### 📁 Code Examples for Section 9
 - [`21_8_Overloading_subscript_operator/1_subscript_operator_overloading.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/21_Operator_Overloading/21_8_Overloading_subscript_operator/1_subscript_operator_overloading.cpp): Basic `operator[]` implementation returning an `int&` for read/write array access.
 - [`21_8_Overloading_subscript_operator/2_subscript_operator_overloading_advance.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/21_Operator_Overloading/21_8_Overloading_subscript_operator/2_subscript_operator_overloading_advance.cpp): Dual non-const and const overloads of `operator[]` ensuring const-correct access.
 - [`21_8_Overloading_subscript_operator/3_don't_use_pointer_to_object_subscript_overload_.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/21_Operator_Overloading/21_8_Overloading_subscript_operator/3_don't_use_pointer_to_object_subscript_overload_.cpp): Demonstrates the pointer dereferencing gotcha (`(*ptr)[i]` vs `ptr[i]`).
 - [`21_8_Overloading_subscript_operator/4_index_can_be_any_type.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/21_Operator_Overloading/21_8_Overloading_subscript_operator/4_index_can_be_any_type.cpp): Demonstrates non-integral indexing using `std::string_view` keys.
-- [`21_8_Overloading_subscript_operator/5_c++23_supports_[]_multiple_subscripts.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/21_Operator_Overloading/21_8_Overloading_subscript_operator/5_c++23_supports_[]_multiple_subscripts.cpp): Demonstrates multidimensional subscripting in C++23 (`operator[](r, c)`) alongside C++20 `operator()(r, c)`.
+- [`21_8_Overloading_subscript_operator/5_c++23_supports_\[\]_multiple_subscripts.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/21_Operator_Overloading/21_8_Overloading_subscript_operator/5_c++23_supports_%5B%5D_multiple_subscripts.cpp): Demonstrates multidimensional subscripting in C++23 (`operator[](r, c)`) alongside C++20 `operator()(r, c)`.
+- [`21_8_Overloading_subscript_operator/6_constexpr_subscript_operator.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/21_Operator_Overloading/21_8_Overloading_subscript_operator/6_constexpr_subscript_operator.cpp): A `constexpr` const/non-const `operator[]` pair filling a `constexpr` object, compile-time rejection of an out-of-range index and of a throwing `at()`, and the C++23 multidimensional, `static` and deducing-`this` forms (guarded by feature-test macros).
 
 ---
 
@@ -575,9 +623,15 @@ std::cout << acc(20) << '\n'; // 30 (remembers state!)
 > [!TIP]
 > **Advantage of Functors over Normal Functions**: Normal functions have no persistent state between calls (unless using dirty global or local static variables). Functors are full class instances; they can store internal configuration, accumulate state across calls, and provide additional member helper functions.
 
+### Constexpr Functors
+- `operator()` can be `constexpr`: a `constexpr` functor can be called in `static_assert` or even to compute a template argument (`Fixed<Scale{ 3 }(4)>`). Lambdas are compiler-generated functors, implicitly `constexpr` since C++17.
+- **C++23** `static operator()` for stateless functors (GCC 13+): callable as `Add::operator()(1, 2)`, no hidden `this`.
+- Functors are often passed to `constexpr` algorithms (C++20), e.g. `std::count_if`, at compile-time.
+
 ### 📁 Code Examples for Section 10
 - [`21_9_Overloading_parenthesis_operator/1_two_dimensional_array.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/21_Operator_Overloading/21_9_Overloading_parenthesis_operator/1_two_dimensional_array.cpp): Implements a 2D matrix class indexed using dual-parameter `operator()(row, col)`.
 - [`21_9_Overloading_parenthesis_operator/2_functor.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/21_Operator_Overloading/21_9_Overloading_parenthesis_operator/2_functor.cpp): Demonstrates a stateful accumulator functor maintaining running totals across multiple function-call invocations.
+- [`21_9_Overloading_parenthesis_operator/3_constexpr_functors.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/21_Operator_Overloading/21_9_Overloading_parenthesis_operator/3_constexpr_functors.cpp): A `constexpr` `Scale` functor used in `static_assert` and as a template argument, a predicate functor with constexpr `std::count_if`, a lambda as a functor, and C++23 `static operator()`.
 
 ---
 
@@ -645,8 +699,21 @@ Converting constructors and overloaded typecasts serve complementary roles:
 | **Decoupling Dependencies** | Use **overloaded typecasts** when class `A` should know about `B`, but class `B` must not depend on `A` (avoiding circular `#include` dependencies). |
 | **Avoid Ambiguity** | **Never define both** a converting constructor in `B` and an overloaded typecast in `A` for the same conversion, as this causes compiler ambiguity errors! |
 
+### Constexpr Typecasts and `explicit(bool)`
+- Conversion operators can be `constexpr`. `explicit operator bool` still works in conditions (contextual conversion), including `if constexpr` and `static_assert`, but not in copy-initialization.
+
+> [!CAUTION]
+> If the class **also** has an implicit `operator int()`, `bool b = obj;` compiles through `int` → `bool`, silently defeating the `explicit operator bool`.
+
+- **C++20 `explicit(bool)`**: `explicit` takes a constant expression, so a template can be explicit for some types and implicit for others (used by `std::pair`, `std::optional`, `std::tuple`):
+```cpp
+template <typename U>
+constexpr explicit(!std::is_convertible_v<U, T>) Wrapper(U u) : value(u) {}
+```
+
 ### 📁 Code Examples for Section 11
 - [`21_10_Overloading_typecasts/1_overloading_type_cast_explicit_prefer.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/21_Operator_Overloading/21_10_Overloading_typecasts/1_overloading_type_cast_explicit_prefer.cpp): Demonstrates explicit user-defined typecasts (`explicit operator int()`), conversion between custom classes (`Dollars` to `Cents`), and preventing accidental implicit conversions.
+- [`21_10_Overloading_typecasts/2_constexpr_typecasts_and_explicit_bool.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/21_Operator_Overloading/21_10_Overloading_typecasts/2_constexpr_typecasts_and_explicit_bool.cpp): `constexpr` `operator int()` and `explicit operator bool()` in constant expressions and `if constexpr`, the `operator int` loophole vs a `Flag` with only `explicit operator bool`, and C++20 `explicit(bool)` making a `Wrapper` implicit for `double` but explicit for an explicit-only type.
 
 ---
 
@@ -708,6 +775,9 @@ If you do not provide a user-defined copy assignment operator, the compiler auto
 > If a class contains **`const` members** or **reference members**, the compiler **automatically marks the implicit `operator=` as deleted (`= delete`)**!
 > Const members and references cannot be reassigned after initialization. If you want such a class to be assignable, you must explicitly write an `operator=` that assigns only the non-const, non-reference members.
 
+### Constexpr Assignment
+- `operator=` can be `constexpr` (C++14); the self-assignment check (`this != &other`) is a valid constant expression, and a defaulted `operator=` is implicitly `constexpr` when possible.
+
 ### 📁 Code Examples for Section 12
 - [`21_11_Overloading_assignment_operator/1_overload_copy_asignment_operator.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/21_Operator_Overloading/21_11_Overloading_assignment_operator/1_overload_copy_asignment_operator.cpp): Demonstrates implementing `operator=` for a dynamic string class with self-assignment detection (`this != &right`) and deep copying.
 - [`21_11_Overloading_assignment_operator/2_const_member_copy_assignment_auto_delete.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/21_Operator_Overloading/21_11_Overloading_assignment_operator/2_const_member_copy_assignment_auto_delete.cpp): Demonstrates how classes containing `const` member variables cause the compiler to automatically delete the default copy assignment operator.
@@ -768,8 +838,15 @@ void MyString::deepCopy(const MyString& source)
 >
 > *(Note: In modern C++ with move semantics covered in Chapter 22, this expands to the **Rule of Five** or the **Rule of Zero**).*
 
+### Deep Copies Checked at Compile-Time (C++20)
+- A class that owns heap memory can be fully `constexpr` (constexpr constructor, copy constructor, copy assignment and destructor using `new`/`delete`), if everything is freed before the evaluation ends ([Chapter 19](../19_Dynamic_Allocation_%28_Under_Construction_%29_/Readme.md)).
+
+> [!TIP]
+> Constant evaluation **checks** the memory management: with only the implicit (shallow) copy constructor, both copies delete the same pointer. At runtime that is silent UB; at compile-time it is an error (*"deallocation of already deallocated storage"*). So `static_assert` on a copy test proves the Rule of Three is implemented correctly.
+
 ### 📁 Code Examples for Section 13
 - [`21_11_Overloading_assignment_operator/1_overload_copy_asignment_operator.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/21_Operator_Overloading/21_11_Overloading_assignment_operator/1_overload_copy_asignment_operator.cpp): Provides a complete implementation of deep copying within both the copy constructor and copy assignment operator for a heap-allocated string class.
+- [`21_11_Overloading_assignment_operator/3_constexpr_assignment_and_deep_copy.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/21_Operator_Overloading/21_11_Overloading_assignment_operator/3_constexpr_assignment_and_deep_copy.cpp): A fully `constexpr` Rule-of-Three `DeepBuffer` (deep copy constructor, self-assignment-safe `operator=`, destructor) verified with `static_assert`, and a `ShallowBuffer` whose double delete is a compile-time error.
 
 ---
 

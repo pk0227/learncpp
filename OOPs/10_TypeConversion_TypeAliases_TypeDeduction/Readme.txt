@@ -92,12 +92,25 @@ The Following Conversions Are Defined as Narrowing:
 +-------------------------------+-------------------------------+---------------------------+------------------------------+
 | Conversion Type               | Risk Description              | Allowed with constexpr?   | Example                      |
 +-------------------------------+-------------------------------+---------------------------+------------------------------+
-| Int <- Float                  | Fractional part lost          | ❌ (never allowed)        | int x = 3.14;                |
+| Int <- Float                  | Fractional part lost          | ❌ (never allowed)        | int x{ 3.14 }; // error      |
 | Float <- Double               | Precision loss                | ✅ if value fits          | float f{3.0}; // OK          |
 | Float <- Int                  | Large int may round           | ✅ if exactly representable| float f{42}; // OK           |
 | Smaller Int / Sign Change<-Int| Overflow or reinterpretation  | ✅ if value fits exactly  | unsigned char c{100}; // OK  |
 +-------------------------------+-------------------------------+---------------------------+------------------------------+
 
+    Note on the table (precise rules, verified on g++ 11 and g++ 14):
+    -- "constexpr" in the table means "the source is a CONSTANT EXPRESSION": a literal, a constexpr variable, an enumerator,
+       or a plain const integral/enum variable with a constant initializer (const int n{ 100 }; qualifies).
+       A const variable initialized at runtime does not.
+    -- Int <- Float: ALWAYS narrowing, even for constants: int i{ 3.0 }; is an error.
+    -- Float <- Double (and Double <- long double): "fits" means within float's RANGE. Exactness is NOT required:
+       constexpr double d{ 0.1 }; float f{ d }; is OK, but float f{ 1e40 }; is an error.
+    -- Float <- Int: the constant must convert back to the SAME value: float f{ 16777216 }; is OK,
+       float f{ 16777217 }; is an error (2^24 + 1 is not exact in a float).
+    -- Smaller int / sign change: the constant's value must fit: unsigned u{ -5 }; is an error.
+    -- Pointer -> bool is also a narrowing conversion (C++20, P1957; GCC diagnoses it in older modes too).
+    -- The table's example column uses {}: "int x = 3.14;" is copy-initialization, which has NO narrowing check and silently
+       truncates to 3 (only -Wconversion warns).
 List Initialization ({}) Disallows Narrowing Conversions:
     One of the primary benefits of brace-initialization (list-initialization) introduced in C++11 is that it strictly prohibits narrowing conversions.
 
@@ -111,6 +124,9 @@ List Initialization ({}) Disallows Narrowing Conversions:
     -- If the source value is NOT constexpr (a runtime variable), the compiler cannot verify if the value fits -> compile error under standard C++ list-initialization:
        int n { 100 };
        unsigned char c3 { n };   // COMPILE ERROR or warning: narrowing from int to unsigned char
+       Precisely: the standard makes EVERY narrowing from a non-constant ill-formed, whatever the value. GCC (11 and 14) only
+       reports a WARNING ("narrowing conversion of 'n' ... [-Wnarrowing]") and compiles the program. Make it an error with
+       -Werror=narrowing (or -pedantic-errors); this is recommended.
 
 Best Practice:
     Because narrowing conversions can be unsafe and are a frequent source of subtle bugs, avoid narrowing conversions whenever possible.
@@ -177,6 +193,7 @@ static_cast:
     Syntax: static_cast<new_type>(expression)
     -- static_cast<double>(x) produces a temporary object of type double containing the converted value.
     -- Provides compile-time type checking: If no valid conversion exists between the types, the compiler produces a compilation error.
+       (Only the CHECK is at compile-time. Outside a constant expression, the conversion itself runs at runtime.)
     -- Prevents accidental dangerous conversions: Will not cast away const, and will not reinterpret raw pointers of unrelated types.
     -- Uses direct initialization: Explicit constructors of the target class type are considered.
 
@@ -193,6 +210,17 @@ Casting vs. Initializing a Temporary Object (static_cast<T>(x) vs. T{ x }):
 
 Best Practice:
     Prefer static_cast over initializing a temporary object when a type conversion is desired.
+Casts in Constant Expressions:
+    -- static_cast: allowed.  C-style cast: allowed when it acts as a static_cast/const_cast.
+    -- const_cast: allowed, but MODIFYING an object that was created const is undefined behavior, and constant evaluation
+       rejects it ("modifying a const object ... is not allowed in a constant expression").
+    -- dynamic_cast: allowed since C++20 (polymorphic types).
+    -- reinterpret_cast: NEVER allowed in a constant expression ("'reinterpret_cast' is not a constant expression").
+    -- std::bit_cast<To>(from) (C++20, <bit>): copies the raw bits of one trivially copyable type into another of the SAME size,
+       and works in constant expressions. It is the portable replacement for type punning with reinterpret_cast/unions/memcpy:
+           constexpr std::uint32_t bits{ std::bit_cast<std::uint32_t>(1.0f) };   // 0x3F800000
+       Different sizes do not compile.
+    (Constant expressions in general: Chapter 5, Section 2.)
 
 
 10.6 -- Type Aliases
@@ -254,6 +282,10 @@ Type Deduction Modifiers and Const Dropping:
     -- constexpr variables: A constexpr variable is implicitly const; auto drops this const unless explicitly reapplied:
        constexpr double cd { 3.4 };
        auto d { cd }; // d is double
+    -- constexpr is NOT part of the type, so it is never deduced:
+       constexpr auto e { cd };     // const double, initializer must be a constant expression
+       decltype(auto) f { cd };     // const double (exact declared type kept), but NOT constexpr
+       constexpr auto twice(int x) { return 2 * x; }   // constexpr function with deduced return type (C++14)
 
 Type Deduction for String Literals:
     -- C-style string literals deduce to const char*, NOT std::string:
@@ -320,6 +352,7 @@ Top-level:
     2_double_to_float.cpp
     3_int_to_float.cpp
     4_int_to_int.cpp
+    5_constant_expression_narrowing_rules.cpp
 
 10_4_Arithmetic_conversions/
     1_typeid_example.cpp
@@ -328,6 +361,7 @@ Top-level:
     1_c_and_static_casting.cpp
     2_casting_vs_initializing_temp_obj.cpp
     3_simple_type_specifiers.cpp
+    4_casts_in_constant_expressions.cpp
 
 10_6_Type_aliases_and_type_deduction/
     1_type_aliases.cpp
@@ -335,3 +369,4 @@ Top-level:
     3_type_deduction_on_functions.cpp
     4_type_deduction_on_functions.cpp
     5_trailing_return_type.cpp
+    6_auto_and_constexpr_deduction.cpp

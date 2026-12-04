@@ -71,6 +71,30 @@
             -- The answer is because it’s inefficient -- resolving a virtual function call takes longer than resolving a regular one.
                Furthermore, to make virtual functions work, the compiler has to allocate an extra pointer for each object of a class that has virtual functions. 
                This adds a lot of overhead to objects that otherwise have a small size. 
+
+    constexpr virtual functions (C++20)
+        -- Before C++20 a virtual function could not be constexpr. (GCC accepts it in -std=c++17 as a silent extension;
+           -pedantic-errors rejects it.) C++20 (P1064) allows constexpr virtual functions.
+        -- A virtual call made during constant evaluation dispatches to the DYNAMIC type, exactly like at runtime.
+           The compiler knows the real type of every object during constant evaluation, so it calls the final overrider.
+               constexpr Square g_square{ 3 };
+               constexpr const Shape& g_ref{ g_square };
+               static_assert(g_ref.area() == 9);           // Square::area, at compile time
+        -- A class with virtual functions can still be a literal type, so constexpr objects of it can exist (they have a vptr).
+        -- Mixing is allowed: a constexpr function can override a non-constexpr one and vice versa. But the function actually
+           called at compile time must be constexpr, otherwise "call to non-constexpr function".
+        -- consteval virtual (C++20): a consteval function can only override, or be overridden by, another consteval function.
+           Mixing consteval and non-consteval virtual functions in one hierarchy is an error.
+        -- The runtime rules hold at compile time too, and static_assert proves them:
+               -- a virtual call from a base constructor runs the BASE version
+               -- default arguments come from the STATIC type, the body from the DYNAMIC type (the trap above)
+               -- a sliced copy (Shape s{ square };) calls the Shape version
+               -- a qualified call (ref.Shape::area()) does not dispatch
+        -- An array of base pointers (std::array<const Shape*, N>) can be looped over inside a constexpr function.
+        -- g++ 11 bug: when the base has a virtual destructor, the derived class's implicit (or "= default") destructor is
+           rejected in constant evaluation ("virtual constexpr Square::~Square() used before its definition").
+           Workaround: give each derived class a user-provided "constexpr ~Square() override {}". GCC 14 accepts the implicit one.
+        -- (Example: 25_2_Virtual functions_n_polymorphism/3_constexpr_virtual_functions.cpp)
         
 3 — The override and final specifiers, and covariant return types
     -- To address some common challenges with inheritance, C++ has two inheritance-related identifiers: 
@@ -133,6 +157,19 @@
         Now that the final specifier has been introduced into the language, our recommendations are as follows:
             -- If you intend your class to be inherited from, make sure your destructor is virtual and public.
             -- If you do not intend your class to be inherited from, mark your class as final. This will prevent other classes from inheriting from it in the first place, without imposing any other use restrictions on the class itself.
+
+    constexpr virtual destructors (C++20)
+        -- A destructor can be both constexpr (C++20, P0784) and virtual. With constexpr new/delete, a Derived can be
+           created on the heap, owned through a Base*, and deleted through the Base* at compile time.
+        -- A defaulted destructor is constexpr automatically when it can be (C++20). So "virtual ~Base() = default;" is
+           already a constexpr virtual destructor. A destructor with a body needs the keyword: constexpr virtual ~Base() {}.
+        -- Deleting a Derived through a Base* without a virtual destructor is undefined behavior: only ~Base runs. If the
+           Derived owns memory, constant evaluation reports it ("allocated storage has not been deallocated"), so
+           static_assert catches a missing virtual destructor. GCC does not diagnose the case where Derived owns nothing,
+           so the rule stays: make the base destructor virtual.
+        -- Destruction order is the same as at runtime (~Derived, then ~Base), and can be checked with static_assert.
+        -- std::unique_ptr<Base> owning a Derived relies on the same virtual destructor; constexpr since C++23 (Chapter 22).
+        -- (Example: 25_4_Virtual_destructors_virtual_assignment_n_overriding_virtualization/3_constexpr_virtual_destructor.cpp)
         
 5 — Early binding and late binding
     Binding and dispatching
@@ -160,6 +197,21 @@
         -- Late binding is slightly less efficient since it involves an extra level of indirection. With early binding, the CPU can jump directly to the function’s address. 
            With late binding, the program has to read the address held in the pointer and then jump to that address. This involves one extra step, making it slightly slower. 
            However, the advantage of late binding is that it is more flexible than early binding, because decisions about what function to call do not need to be made until runtime.
+
+    Compile-time (constexpr) polymorphism options
+        -- constexpr virtual functions (C++20): late binding by the language rules, but a call made during constant
+           evaluation is resolved by the compiler. At runtime the same call goes through the vtable.
+        -- CRTP (Chapter 24): Base<Derived> calls static_cast<const Derived&>(*this).impl(). Early binding: no vptr, no
+           vtable, calls can be inlined, constexpr-friendly. Cost: there is no common base type, so no container of
+           mixed Base<...> objects.
+        -- C++23 deducing this (P0847): template <typename Self> constexpr int area(this const Self& self) gives the CRTP
+           effect without making the base a template (__cpp_explicit_this_parameter; GCC 14, not g++ 11).
+        -- std::variant + std::visit (constexpr since C++17): a closed set of types with value semantics. Early binding per
+           alternative, works in constexpr, and allows std::array<std::variant<...>, N> as a mixed container.
+        -- final helps early binding at runtime: a call through a final class (or final function) can be devirtualized.
+        -- Interview summary: virtual = open set of types decided at runtime (constexpr-capable since C++20);
+           CRTP / deducing this / templates = decided at compile time; variant = closed set, value semantics, constexpr.
+        -- (Example: 25_5_Early_binding_n_late_binding_virtual_table/3_compile_time_vs_runtime_polymorphism.cpp)
 
 6 — The virtual table
     -- The C++ standard does not specify how virtual functions should be implemented (this detail is left up to the implementation).
@@ -245,6 +297,17 @@
                and derived classes must override them but can call that base implementation if needed.
                They both can have virtual/pure virtual destructors.
 
+    Abstract classes, interface classes and constexpr (C++20)
+        -- A pure virtual function can be constexpr: constexpr virtual int area() const = 0; The class stays abstract and
+           the derived overrides run at compile time. Code written against an interface class can run inside static_assert.
+        -- A pure virtual function with a definition can be constexpr too (defined outside the class); the derived class
+           calls it with Base::f().
+        -- Calling a pure virtual function from a base constructor or destructor is undefined behavior at runtime (usually
+           "pure virtual method called" and abort). In a constant expression it is a compile error. GCC also warns when
+           it compiles such a constructor ("pure virtual ... called from constructor").
+        -- Interface pointers can own heap objects during constant evaluation (new Derived, delete through the interface).
+        -- (Example: 25_6_Pure_virtual_functions_abstract_base_classes_n_interface_classes/4_constexpr_abstract_classes.cpp)
+
 8 — Virtual base classes
     -- To share a base class, simply insert the “virtual” keyword in the inheritance list of the derived class. 
        This creates what is called a virtual base class, which means there is only one base object. 
@@ -285,6 +348,16 @@
     -- Because Scanner and Printer derive virtually from PoweredDevice, Copier will only be one PoweredDevice subobject. 
        Scanner and Printer both need to know how to find that single PoweredDevice subobject, so they can access its members (because after all, they are derived from it). 
        This is typically done through some virtual table magic (which essentially stores the offset from each subclass to the PoweredDevice subobject).
+
+    Virtual base classes and constexpr
+        -- Up to C++23, a class with a virtual base class cannot have a constexpr constructor or destructor
+           ("has virtual base classes"), so virtual-inheritance diamonds cannot be used in constant expressions.
+           (g++ 11 wrongly accepts the constexpr destructor; GCC 14 rejects both.)
+        -- This is only about virtual INHERITANCE. Virtual functions and ordinary (non-virtual) multiple inheritance are
+           fine in constexpr.
+        -- C++26 (note, not in GCC 14): P3533R2 "constexpr virtual inheritance" removes this restriction (mainly so
+           std::ios_base and streams can become constexpr later).
+        -- (Example: 25_7_Virtual_base_classes/2_virtual_bases_and_constexpr.cpp)
 
 9 — Object slicing
     -- When we assign a Derived object to a Base object, only the Base portion of the Derived object is copied.The Derived portion is not.
@@ -406,6 +479,20 @@
 
         -- Because RTTI has a pretty significant space performance cost, some compilers allow you to turn RTTI off as an optimization. 
            Needless to say, if you do this, dynamic_cast won’t function correctly. 
+
+    dynamic_cast and typeid in constant expressions (C++20)
+        -- C++20 (P1327) allows dynamic_cast and polymorphic typeid in constant expressions. During constant evaluation
+           the compiler knows the dynamic type, so no RTTI lookup is needed.
+               -- pointer dynamic_cast: the Derived* or nullptr, as at runtime
+               -- failed reference dynamic_cast: would throw std::bad_cast, so it is a compile error
+                  ("reference dynamic_cast failed"). C++26 (P3068, constexpr exceptions) allows catching it during
+                  constant evaluation; GCC 14 does not support that yet.
+        -- static_cast to the WRONG derived type is undefined behavior: silent at runtime, a compile error in a constant
+           expression ("accessing value of ... through a 'const Circle' glvalue"). This shows the safety difference
+           between the two casts.
+        -- typeid works in C++20 constant expressions, but std::type_info::operator== is constexpr only since C++23
+           (P1328, __cpp_lib_constexpr_typeinfo >= 202106L; GCC 12+). name() is never constexpr.
+        -- (Example: 25_9_Dynamic_casting/3_constexpr_dynamic_cast_and_typeid.cpp)
          
 11 — Printing inherited classes using operator<<
      The challenges with operator<< 

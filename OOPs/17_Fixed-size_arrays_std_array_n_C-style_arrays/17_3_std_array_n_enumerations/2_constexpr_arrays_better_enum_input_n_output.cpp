@@ -36,7 +36,7 @@ namespace Color
     constexpr std::array colorNames{"red"sv, "green"sv, "blue"sv, "orange"sv, "yellow"sv};
 
     // Convert enum value to string name (enum → string)
-    constexpr const std::string_view getColorName(Type color)
+    constexpr std::string_view getColorName(Type color)     // no 'const' on a by-value return type (Chapter 14 §3)
     {
         return colorNames[static_cast<std::size_t>(color)];
     }
@@ -45,7 +45,7 @@ namespace Color
     // Returns std::optional to handle invalid input
     constexpr std::optional<Type> getEnumfromString(const std::string_view input)
     {
-        for(auto i{0Z}; i < std::ssize(colorNames); i++)
+        for(auto i{0Z}; i < std::ssize(colorNames); i++)   // 0Z: C++23 suffix for signed size_t (GCC warns as an extension under -std=c++20)
         {
             if(colorNames[i] == input)
                 return static_cast<Type>(i);

@@ -134,6 +134,12 @@ Template Argument Deduction:
 
 Caveats and Restrictions on Templates:
     -- Instantiated functions may not always compile: If the template uses operators (like + or <<) that the instantiated type does not support (e.g. calling addOne(std::string) when operator+(int) is used), compilation fails during template instantiation.
+       Fix (C++17): if constexpr. The branch that is not taken for a given T is discarded and not instantiated, so it may use
+       operations T does not support:
+           if constexpr (std::is_arithmetic_v<T>) return value + 1;   else return value + "1";
+       (Full coverage: F_Constexpr_functions, Section 5.)
+    -- Function templates can be constexpr: template <typename T> constexpr T sq(T x) { return x * x; } works at compile-time
+       for every T that supports it (before C++23, an instantiation that cannot be constexpr is silently non-constexpr).
     -- Instantiated functions may not always make sense semantically (e.g. adding raw pointer types).
     -- Modifiable static local variables: Each instantiated function specialization receives its OWN independent static local variable! Static local variables are NOT shared across distinct instantiations of the template.
     -- Function templates can have non-template parameters and default arguments for non-template parameters.
@@ -202,6 +208,16 @@ Permitted Non-Type Template Parameter Types:
     6. A pointer or reference to a function
     7. A pointer or reference to a member function
     8. A literal class type (structural type, since C++20)
+    Precise notes on this list:
+    -- 5/6: the object must have STATIC storage duration (global, static local, static member): its address is a constant.
+       The address of a local variable is not ("no matching function for call to 'readRef<local>()'").
+    -- 7: correctly "a pointer to MEMBER" (data member or member function). There are no references to members.
+    -- 8: a STRUCTURAL class type: a literal type whose base classes and non-static data members are all PUBLIC and NOT mutable,
+       with structural member types. A private or mutable member gives "'P' is not a valid type for a template non-type
+       parameter because it is not structural". (Literal types: Chapter 14, Section 15.)
+    -- 4: before C++20, "'double' is not a valid type for a template non-type parameter".
+    -- A string literal cannot be a template argument (f<"hi">() fails). Pass a static constexpr char array, or (C++20) a small
+       structural FixedString class constructed from the literal: template <FixedString S> void greet(); greet<"world">();
 
 Primary Uses of Non-Type Template Parameters:
     -- Passing compile-time constant values to functions or classes.
@@ -214,6 +230,13 @@ Allowed Conversions for Non-Type Template Arguments:
     -- Integral conversions (e.g. char to long or int to char)
     -- User-defined conversions to integral types
     -- Lvalue to rvalue conversions
+    Precisely: the argument must be a CONVERTED CONSTANT EXPRESSION:
+    -- it must be a constant expression: a runtime variable is rejected (f<n>() with int n fails);
+    -- NARROWING conversions are never applied: int to char only if the value fits (f<65>() is OK, f<300>() fails for a char
+       parameter), and f<-1>() fails for an unsigned parameter;
+    -- user-defined conversions must be constexpr; array-to-pointer, function-to-pointer, qualification and null pointer
+       conversions are also allowed.
+    -- static_assert(N > 0, "...") inside the template validates the argument at compile-time when the template is instantiated.
 
 Ambiguity Pitfall with Non-Type Template Arguments:
     Because integral conversions are permitted for non-type arguments, overloaded templates with different integral NTTP types (e.g. print<int N>() and print<char C>()) will result in ambiguous call errors when passed literals like print<5>() or print<'A'>().
@@ -227,6 +250,19 @@ Type Deduction for Non-Type Template Parameters (C++17):
     }
     printValue<5>();   // N is int 5
     printValue<'c'>(); // N is char 'c'
+    (The deduced type is exactly the argument's type: decltype(N) is char for 'c' and int for 65.)
+Constexpr Variable Templates and Template Metaprogramming:
+    -- Variable templates (C++14) define a family of variables, usually constexpr:
+           template <typename T> constexpr T pi{ static_cast<T>(3.14159265358979L) };   // pi<int> == 3, pi<double> == 3.14159...
+    -- The standard library's "_v" helpers (std::is_same_v<A, B>, std::is_arithmetic_v<T>) are inline constexpr variable
+       templates (C++17), equal to the older ::value members.
+    -- Before C++14, compile-time computation was written as TEMPLATE METAPROGRAMMING: recursive class templates whose
+       specialization is the base case:
+           template <int N> struct Factorial { static constexpr int value{ N * Factorial<N - 1>::value }; };
+           template <> struct Factorial<0> { static constexpr int value{ 1 }; };
+       A constexpr function (constexpr int factorial(int n) with a loop) gives the same compile-time result, is easier to read
+       and debug, and can also run at runtime. Prefer constexpr functions; template metaprogramming is still needed to
+       compute TYPES.
 
 
 11.7 -- Using Function Templates in Multiple Files
@@ -286,6 +322,7 @@ Chapter folder: 11_Function_Overloading_and_Function_Templates/
     9_template_specialization_delete_function.cpp
     10_function_templates_n_default_arguments_for_non-template_parameters.cpp
     11_function_templates_with_modifiable_static_local_variables.cpp
+    12_if_constexpr_fixes_instantiation_errors.cpp
 
 11_5_Function_templates_with_multiple_template_types/
     1_multiple_template_types_need_n_workarounds.cpp
@@ -302,6 +339,9 @@ Chapter folder: 11_Function_Overloading_and_Function_Templates/
     4_Implicit_conversions_for_non-type_template_arguments.cpp
     5_Implicit_conversions_non-type_template_arguments_ambiguity.cpp
     6_type_deduction_non-type_template_parameters.cpp
+    7_nttp_rules_and_allowed_arguments.cpp
+    8_class_type_nttp_and_fixed_string.cpp
+    9_constexpr_variable_templates_and_tmp.cpp
 
 11_7_Using_function_templates_in_multiple_files/
     add.h

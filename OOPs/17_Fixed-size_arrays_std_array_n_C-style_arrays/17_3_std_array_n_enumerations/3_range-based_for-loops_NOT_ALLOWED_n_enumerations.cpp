@@ -36,7 +36,7 @@ namespace Color
     // Array of all enum values (enables range-based iteration)
     constexpr std::array colorType{red, green, blue, orange, yellow};
 
-    constexpr const std::string_view getColorName(Type color)
+    constexpr std::string_view getColorName(Type color)     // no 'const' on a by-value return type (Chapter 14 §3)
     {
         return colorNames[static_cast<std::size_t>(color)];
     }

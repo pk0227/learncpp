@@ -190,3 +190,18 @@
         ✅ Prefer standard library containers over manual memory mgmt.
         ✅ Make typecasts explicit (prevent implicit conversion).
         ❌ Don't define ambiguous conversions (overlapping typecast + ctor).
+
+    🔹 15 — CONSTEXPR OPERATORS
+    -------------------------------------------------------------
+        • Operators are functions → constexpr works for friend/normal/member forms (incl. += and ++).
+        • operator<< / >> : NOT constexpr (streams aren't literal types).
+        • Defaulted == / <=> are implicitly constexpr + noexcept.
+        • User-written <=> does NOT generate == → default/write == separately.
+        • constexpr operator[]: bad constant index → compile error. C++23: [r, c], static
+          operator[] / operator(), deducing this replaces const/non-const pair.
+        • constexpr functor can compute a template argument: Fixed<Scale{3}(4)>.
+        • explicit(bool) (C++20) = conditional explicit (std::pair/optional/tuple).
+        • Implicit operator int() lets `bool b = obj;` bypass explicit operator bool.
+        • UDLs: constexpr operator""_km; consteval UDL validates literals at compile-time.
+        • constexpr Rule of Three + static_assert copy test → shallow-copy double delete is a
+          COMPILE error (proves deep copy is correct).

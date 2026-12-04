@@ -213,15 +213,26 @@
     -------------------------------------------------------------
         - Enables compile-time object creation (for templates, array sizes).
 
-        ✅ Literal Type Requirements:
-            • Trivial destructor.
-            • At least one `constexpr` constructor.
-            • All members must be literal types.
+        ✅ Literal Type Requirements (C++20):
+            • constexpr destructor (trivial counts; before C++20: must be trivial).
+            • Aggregate, lambda, OR at least one constexpr ctor (not copy/move).
+            • All members/bases non-volatile literal types. No virtual bases.
 
         🔧 Constexpr Constructors:
-            • Implicitly `const` in C++11, can be non-const in C++14+.
-            • Explicitly defaulted ctors: Must explicitly mark `constexpr`.
+            • Implicit AND `= default` ctors are constexpr automatically when possible
+              (no keyword needed).
+            • C++20: members may stay uninitialized if assigned before being read.
             • Can modify members (even in compile-time context).
+        🔧 Constexpr member functions: implicitly const in C++11, NOT since C++14.
+            • Out-of-class definition: declaration must also say constexpr.
+            • constexpr object → only const member functions callable.
+        🔧 More class traps:
+            • consteval ctor (C++20): compile-time validated values (std::format trick).
+            • mutable member of constexpr object: not readable at compile-time.
+            • static constexpr member of own type → incomplete type error;
+              declare `static const T x;`, define `inline constexpr T T::x{...};`.
+            • Class template member silently non-constexpr for some T (pre-C++23).
+            • Defaulted ==/<=> constexpr automatically; constexpr virtual (C++20).
 
         constexpr Foo f{5};  // Compile-time construction
         constexpr int val = f.get(); // Compile-time evaluation

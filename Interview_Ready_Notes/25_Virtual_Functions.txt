@@ -282,3 +282,40 @@
         ❌ Don't call virtual from constructors/destructors.
         ❌ Don't pass polymorphic objects by value.
         ❌ Don't use static_cast for downcasting (unless certain).
+
+    🔹 13 — CONSTEXPR AND VIRTUAL FUNCTIONS (C++20/23, C++26 NOTES)
+    -------------------------------------------------------------
+        constexpr virtual (C++20, P1064):
+            • Virtual call during constant evaluation → final overrider of the DYNAMIC type.
+              constexpr Square sq{ 3 }; constexpr const Shape& r{ sq }; static_assert(r.area() == 9);
+            • Polymorphic classes can be literal types (constexpr objects with a vptr).
+            • constexpr may override non-constexpr and vice versa; the one CALLED at compile time must be constexpr.
+            • consteval virtual only with consteval virtual (no mixing).
+            • Same rules as runtime: ctor calls base version, default args from static type, slicing → base version.
+            • Before C++20: not allowed (GCC accepts in C++17 silently; -pedantic-errors rejects).
+
+        constexpr virtual destructor (C++20):
+            • virtual ~Base() = default; is already constexpr (defaulted dtors are constexpr when possible).
+            • new Derived / delete via Base* works at compile time.
+            • Non-virtual base dtor + Derived owning memory → "allocated storage has not been deallocated".
+            ⚠️ g++ 11 bug: derived implicit dtor "used before its definition" → workaround constexpr ~D() override {}.
+
+        Abstract / interface classes:
+            • constexpr virtual int f() const = 0; works; interfaces usable in static_assert.
+            • Pure virtual call from base ctor/dtor → compile error in constexpr (UB at runtime).
+
+        dynamic_cast / typeid (C++20, P1327):
+            ✅ Pointer dynamic_cast → Derived* or nullptr.
+            ❌ Failed reference dynamic_cast → compile error (would throw bad_cast).
+            ❌ Wrong static_cast downcast → compile error (UB caught).
+            ✅ typeid in C++20; type_info == constexpr only C++23 (P1328); name() never.
+
+        Virtual base classes:
+            ❌ No constexpr ctor/dtor with a virtual base up to C++23. C++26: P3533R2 allows it (not GCC 14).
+
+        Compile-time polymorphism alternatives:
+            • CRTP: early binding, no vptr, constexpr; no common base type.
+            • C++23 deducing this: template <class Self> int f(this const Self&) - CRTP without template base.
+            • std::variant + std::visit: closed set, value semantics, constexpr (C++17).
+
+        C++26 notes: constexpr exceptions (P3068) → a failed reference dynamic_cast could be caught at compile time.

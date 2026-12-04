@@ -6,7 +6,7 @@
  * 1. Pass by const reference to avoid expensive copies.
  * 2. Use function templates to accept arrays of any element type or length:
  *    template <typename T, std::size_t N>
- * 3. In C++20, non-type template parameters can use 'auto N'.
+ * 3. Since C++17, non-type template parameters can use 'auto N' (not C++20: template <auto N> is C++17).
  * 4. static_assert on template parameter N for compile-time size guarantees.
  * 5. Return by value for small arrays (RVO / move); out-parameters for large arrays.
  */
@@ -26,7 +26,7 @@ void printArray(const std::array<T, N>& arr)
     std::cout << '\n';
 }
 
-// 2. C++20 auto non-type template parameter
+// 2. auto non-type template parameter (C++17)
 template <typename T, auto N>
 void printFirstAndLast(const std::array<T, N>& arr)
 {

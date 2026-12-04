@@ -159,11 +159,11 @@
         int main(int argc, char* argv[]) { ... }
 
         argc:
-            • Argument count (always ≥ 1, argv[0] = program name).
+            • Argument count (usually ≥ 1 with argv[0] = program name; the standard only guarantees ≥ 0).
 
         argv:
             • Array of C-style string pointers (argument values).
-            • Length = argc.
+            • Length = argc + 1 (argv[argc] == nullptr).
 
         ⚠️ Cannot use range-based for-loop (decayed C-style array).
 
@@ -183,3 +183,25 @@
         ✅ Avoid large local variables/arrays (stack overflow risk).
         ✅ Use memoization for expensive recursive calls.
         ❌ Avoid deeply nested recursion without tail call optimization.
+
+    🔹 12 — CONSTEXPR AND FUNCTIONS (POINTERS, RECURSION, ARGS)
+    -------------------------------------------------------------
+        Function pointers:
+            ✅ constexpr int (*p)(int){ &square }; static_assert(p(3) == 9);
+            ✅ constexpr std::array of function pointers = compile-time dispatch table (captureless lambdas convert).
+            ✅ constexpr callbacks (e.g. constexpr selectionSort with bool(*)(int, int)).
+            ⚠ constexpr pointer to a non-constexpr function is OK; calling it at compile time is an error.
+            ❌ std::function is not a literal type → not usable in constant expressions.
+
+        Recursion:
+            • Allowed since C++11; no stack overflow at compile time, compiler limits instead:
+              -fconstexpr-depth (512), -fconstexpr-ops-limit (33554432) in GCC.
+            • Naive fib(80) → op-count error; use local std::array memo or iteration.
+            • Mutable static local: error before C++23; C++23 only allows static constexpr locals at compile time.
+            • GCC caches already-evaluated constexpr calls (don't rely on it).
+
+        Command line arguments:
+            • argc/argv are runtime-only; make the PARSER constexpr (string_view → optional<int>) and static_assert it.
+            • std::from_chars/to_chars (integers) constexpr in C++23 (GCC 13+).
+
+        Stack/heap at compile time: no call stack; heap only transient (freed before evaluation ends, C++20).
