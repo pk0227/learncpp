@@ -15,7 +15,7 @@ import urllib.parse
 
 def run_audit():
     script_dir = os.path.dirname(os.path.abspath(__file__))
-    base_dir = os.path.join(script_dir, "OOPs")
+    base_dir = os.path.join(os.path.dirname(script_dir), "OOPs")
     
     if not os.path.exists(base_dir):
         print(f"Error: OOPs directory not found at {base_dir}")
