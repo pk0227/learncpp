@@ -22,10 +22,10 @@ OOP brings a number of other useful concepts to the table:
 
     Important correction: struct does NOT mean aggregate.
         -- struct and class are not fundamentally different kinds of types in C++. Both are class types.
-        -- The only language-level difference is the default access level:
-               struct -> public by default
-               class  -> private by default
-        -- A type is an aggregate only if it satisfies the language's aggregate requirements (see Section 4).
+        -- The only language-level differences are two defaults:
+               member access:     struct -> public,                        class -> private
+               base-class access: struct D : B -> public inheritance,      class D : B -> private inheritance
+        -- A type is an aggregate only if it satisfies the language's aggregate requirements (full list below).
         -- You can even have an aggregate declared with the class keyword if it satisfies those requirements:
                class Point { public: int x; int y; };
                Point p{10, 20};   // still aggregate initialization (all members public, no ctors)
@@ -38,6 +38,17 @@ OOP brings a number of other useful concepts to the table:
                };
                SecretPoint sp{10, 20}; // COMPILE ERROR: cannot aggregate-initialize SecretPoint (has private members)
         -- In C++, aggregate status depends strictly on member access and characteristics ([dcl.init.aggr]), NOT on the struct or class keyword.
+
+    Full aggregate requirements ([dcl.init.aggr], C++20)
+        -- An array, or a class with:
+               -- no user-declared or inherited constructors. C++20 counts "= default" and "= delete" too
+                  (C++11-17 only rejected user-PROVIDED or explicit constructors, so "S() = default;" was still an aggregate)
+               -- no private or protected NON-STATIC data members (private static members and member functions are fine)
+               -- no virtual functions
+               -- no virtual, private or protected base classes (public bases allowed since C++17)
+        -- Allowed in an aggregate: member functions (including const ones), static members, a destructor, assignment
+           operators, const members, reference members, default member initializers (C++14), public bases (C++17).
+        -- (Example: 14_1_Introduction_to_classes/5_aggregate_rules_and_data_member_keywords.cpp)
 
     Aggregate initialization vs. constructor (list) initialization
         -- The syntax can look identical, but the mechanism is completely different.
@@ -73,6 +84,22 @@ OOP brings a number of other useful concepts to the table:
                Point q{.y = 5};              // x is value-initialized to 0
         -- Designated initializers only work on aggregates (not on types with constructors).
         -- Order must match declaration order in C++20 (unlike C99 which allowed out-of-order).
+
+    Declaration keywords on data members (see Declaration_Keywords_Cheat_Sheet.md, Sections 5.3 and 5.4)
+        -- Allowed on a non-static data member:
+               const, reference (T&)   per-object constants; they delete copy/move assignment          -> Section 3
+               mutable                 modifiable even in const objects                                -> Section 3
+               volatile                every access is a real memory access; the class is no longer a literal type
+               alignas(N)              alignment of the member (and so of the class)
+               [[no_unique_address]]   an empty member may take no space (C++20)                       -> Chapter 24
+               [[deprecated]], [[maybe_unused]]   diagnostics (g++ 11 ignores [[maybe_unused]] on members)
+               bit-field ": N"         N bits; a default member initializer is allowed since C++20
+        -- "static" makes it a static data member, which can then also be inline, constexpr, constinit, thread_local
+           or use auto as its type                                                                     -> Chapter 15
+        -- NOT allowed on a non-static data member: constexpr, constinit, inline, extern, thread_local, register, auto.
+        -- Aggregate status: const and reference members keep a class an aggregate; private/protected non-static members
+           do not; static members never matter.
+        -- (Example: 14_1_Introduction_to_classes/5_aggregate_rules_and_data_member_keywords.cpp)
 
     The class invariant problem for class types which include structs, classes, and unions.
         -- Perhaps the biggest difficulty with structs is that they do not provide an effective way to
@@ -135,6 +162,49 @@ OOP brings a number of other useful concepts to the table:
     -- A class type with a constructor is no longer an aggregate, and we want our structs to remain aggregates.
 
     -- If your class type has no data members, prefer using a namespace.
+
+    Declaration keywords on member functions (overview; see Declaration_Keywords_Cheat_Sheet.md, Sections 5.6 and 5.7)
+        -- A member function can carry these keywords. This chapter and later ones cover each in depth:
+               inline                        implicit for in-class definitions (ODR)                      -> this section
+               const, volatile (trailing)    type of this; callable on const / volatile objects            -> Section 3
+               & / && (trailing)             callable on lvalues / rvalues only                            -> Chapter 15
+               static                        no this; called as Class::f()                                 -> Chapter 15
+               constexpr / consteval         may / must run at compile time                                -> Section 15, F
+               noexcept                      promises not to throw                                         -> Chapter 27
+               virtual / override / final / = 0   dynamic dispatch                                         -> Chapter 25
+               explicit                      conversion operators only                                     -> Chapter 21
+               = default / = delete          generated / forbidden                                         -> Sections 9, 12
+               friend                        grants access to a non-member or another class's member       -> Chapter 15
+               [[nodiscard]], [[deprecated]] warnings for an ignored result / any use
+               explicit object parameter     int f(this const S& self): deducing this (C++23)              -> Chapter 15
+               static operator() / operator[]   operators without an object (C++23)
+        -- NOT allowed on member functions: mutable, thread_local, extern, constinit, register.
+        -- (Example: 14_2_Member functions/7_member_function_keywords_overview.cpp)
+
+    Member functions defined outside the class: which keywords are repeated?
+        -- In-class declaration ONLY (repeating them on the definition is an error):
+               static, virtual, override, final, explicit, friend, default arguments, = 0
+        -- On BOTH the declaration and the definition (part of the type/signature, or must match):
+               const, volatile, & / &&      ("no declaration matches" if missing)
+               noexcept                     ("different exception specifier")
+               constexpr / consteval        ("redeclaration differs in 'constexpr'": all declarations must agree)
+        -- Either place: inline (write it on the definition when the definition sits in a header), and attributes such
+           as [[nodiscard]] (put them on the in-class declaration, which is what callers see).
+        -- "= default" may be written on an out-of-class definition. "= delete" must be on the FIRST declaration
+           (g++ 11 silently accepts a later "= delete"; GCC 14 warns).
+        -- A pure virtual function may still be defined outside the class (without "= 0").
+        -- (Example: 14_2_Member functions/8_out_of_class_definition_keyword_rules.cpp)
+
+    What member functions can and cannot be overloaded on
+        -- CAN: parameters, the trailing const / volatile, and the ref-qualifier (&, &&, const &). If one overload with
+           the same parameters has a ref-qualifier, all of them must.
+        -- CANNOT: return type alone, static vs non-static with the same parameters, noexcept alone.
+        -- A temporary (rvalue) can call a non-const member function that has no ref-qualifier.
+        -- (Example: 14_2_Member functions/9_member_function_overloading_rules.cpp)
+
+    C++20 modules note
+        -- Inside a named module, a member function defined in the class is NOT implicitly inline (P1779). The
+           "implicitly inline" rule above applies to ordinary headers and to the global module.
     
 3. Const class objects, const member variables and const member functions
     -- Const objects must be initialized at the time of creation.
@@ -286,6 +356,24 @@ OOP brings a number of other useful concepts to the table:
         -- A member function that does not (and will not ever) modify the state of the object should be made const, so that it can be called on both const and non-const objects.
         -- Const objects via pass by const reference.
         -- Member function const and non-const overloading.
+
+    const is part of the signature: overriding and ref-qualifiers
+        -- For virtual functions the trailing const must match exactly:
+               Base:    virtual int area() const;
+               Derived: int area();            -> does NOT override; it hides Base::area. A call through Base& still
+                                                  runs Base::area (silent bug; GCC 14 warns with -Wall "was hidden").
+               Derived: int area() override;   -> compile error "marked 'override', but does not override".
+           Always write override.                                                                      -> Chapter 25
+        -- const combined with ref-qualifiers, and which objects can call each form:
+               f() const        any object: const or non-const, lvalue or rvalue
+               f() const &      also any object (const & binds rvalues), unless an && overload exists
+               f() &            non-const lvalues only
+               f() &&           rvalues only (temporaries, std::move(x))
+               f() const &&     const rvalues (rare; e.g. "= delete" it to forbid calls on const temporaries)
+           Typical pair: const T& get() const &  and  T get() &&  (move out of a temporary).          -> Chapter 15
+        -- const and noexcept are independent (int size() const noexcept is common). const and static never combine.
+           const and constexpr are independent since C++14 (below).
+        -- (Example: 14_3_Const_class_objects_n_const_member_functions/25_const_in_signature_override_and_ref_qualifiers.cpp)
 
     Static member functions cannot be const
         -- The trailing const of a member function qualifies the implicit object (*this).

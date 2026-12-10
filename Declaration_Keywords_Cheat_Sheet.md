@@ -192,11 +192,12 @@ Use this section when studying one kind of entity: it lists every keyword that a
 | `const` | must be initialized (member initializer list or default initializer); **deletes copy/move assignment** |
 | reference member (`T&`) | same consequences as `const` |
 | `mutable` | can be modified inside `const` member functions (caches, mutexes, counters); not on const/static/reference members |
-| `volatile` | as for variables |
+| `volatile` | as for variables; a `volatile` member makes the class a non-literal type (no `constexpr` objects) |
 | `alignas(N)` | alignment (not on bit-fields) |
 | `[[no_unique_address]]` (C++20) | an empty member may take no space |
 | `[[maybe_unused]]`, `[[deprecated]]` | diagnostics |
-| ❌ | `constexpr`, `constinit`, `inline`, `extern`, `thread_local`, `static` (makes it a static member) |
+| ❌ | `constexpr`, `constinit`, `inline`, `extern`, `thread_local`, `register`, `auto` as the type (`static` makes it an SDM) |
+| Aggregate status | `const` and reference members keep a class an aggregate; `private`/`protected` non-static members do not |
 
 ### 5.4 Static Data Member
 | Keyword | Effect |
@@ -231,7 +232,7 @@ Use this section when studying one kind of entity: it lists every keyword that a
 ### 5.6 Non-Static Member Function
 | Keyword | Effect |
 |---|---|
-| trailing `const` | `this` is `const T*`: callable on const objects; can overload with the non-const version |
+| trailing `const` | `this` is `const T*`: callable on const objects; can overload with the non-const version. Part of the signature: a derived `int f()` does **not** override a base `virtual int f() const` (it hides it) |
 | trailing `volatile` | callable on volatile objects |
 | trailing `&` / `&&` | callable only on lvalues / only on rvalues; overload on value category (`const &&` is legal too) |
 | `virtual` | dynamic dispatch through the vtable; can be `constexpr` since C++20 |
@@ -302,6 +303,23 @@ The leading decl-specifiers (`static`, `inline`, `constexpr`, `virtual`, `explic
 
 Verified: `int f() const & noexcept override final;` and `auto g() const -> int override;` compile; `int f() const override noexcept;` and `void f() noexcept const;` do not.
 
+### 6.1 Out-of-Class Member Function Definitions: Which Keywords Are Repeated?
+
+| Where | Keywords | GCC error if wrong |
+|---|---|---|
+| In-class declaration **only** | `static`, `virtual`, `override`, `final`, `explicit`, `friend`, default arguments, `= 0` | *"cannot declare member function ... to have static linkage"*, *"'virtual' outside class declaration"*, *"virt-specifiers ... not allowed outside a class definition"*, *"'explicit' outside class declaration"*, *"default argument given for parameter"*, *"initialized like a variable"* |
+| **Both** declaration and definition | `const`, `volatile`, `&` / `&&` | *"no declaration matches"* |
+| **Both** | `noexcept` | *"different exception specifier"* |
+| **Both** (all declarations agree) | `constexpr`, `consteval` | *"redeclaration ... differs in 'constexpr'"* |
+| Either | `inline`; attributes (put `[[nodiscard]]` on the declaration callers see) | |
+| Definition only | `= default` (then the function is user-provided) | `= delete` must be on the first declaration (g++ 11 accepts it later silently; GCC 14 warns) |
+
+### 6.2 Member Function Overloading Rules
+
+| Can overload on | Cannot overload on |
+|---|---|
+| parameters; trailing `const`/`volatile`; ref-qualifier (all-or-none per parameter list) | return type alone; `static` vs non-static with the same parameters; `noexcept` alone |
+
 ---
 
 ## 7. Attributes
@@ -365,6 +383,9 @@ Links point to chapter Readmes; the section is named in words so links survive h
 
 | Keyword / topic | Covered in |
 |---|---|
+| struct vs class defaults (member and base access), full aggregate rules, keywords on data members | [Chapter 14](OOPs/14_Introduction_to_classes/Readme.md), Section 1 |
+| Keywords on member functions (overview), out-of-class definition rules, overloading rules, C++20 modules and `inline` | [Chapter 14](OOPs/14_Introduction_to_classes/Readme.md), Section 2 |
+| `const` in the signature (override trap), `const` with `&`/`&&`, `const noexcept` | [Chapter 14](OOPs/14_Introduction_to_classes/Readme.md), Section 3 |
 | `static`, `extern`, `inline` variables, linkage, `inline constexpr` | [Chapter 5](OOPs/5_Constants_and_Strings/Readme.md), Section 2 (linkage and `inline constexpr`) |
 | `const` objects, `const` data members, `const` member functions, `volatile` member functions | [Chapter 14](OOPs/14_Introduction_to_classes/Readme.md), Section 3 |
 | `mutable` | [Chapter 14](OOPs/14_Introduction_to_classes/Readme.md), Sections 3 and 15 |
@@ -414,3 +435,4 @@ Topics this sheet explains that no chapter covers in depth yet. When one gets a 
 | Date | Change |
 |---|---|
 | Initial | Created: properties, master matrix, implied keywords, invalid combinations, per-entity guide, member-function order, attributes, timeline to C++26, interview answers, coverage tables |
+| Ch 14 §1–3 review | Added 6.1 out-of-class definition rules and 6.2 overloading rules; data-member `register`/`auto`, `volatile` → non-literal, aggregate status; `const`-in-signature override trap; Section 10 rows for Chapter 14 Sections 1–3 |

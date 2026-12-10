@@ -52,12 +52,12 @@ Point p{10, 20};   // p.x == 10, p.y == 20  -- aggregate initialization
 > [!CAUTION]
 > Do **not** assume `struct` = aggregate. Both `struct` and `class` are class types in C++. A type is an aggregate only if it satisfies the language's aggregate requirements.
 
-- The **only** language-level difference between `struct` and `class` is the **default access level**:
+- The **only** language-level differences between `struct` and `class` are **two defaults**:
 
-| Keyword | Default Access |
-|---|---|
-| `struct` | `public` |
-| `class` | `private` |
+| Keyword | Default member access | Default base-class access |
+|---|---|---|
+| `struct` | `public` | `struct D : B` → **public** inheritance |
+| `class` | `private` | `class D : B` → **private** inheritance |
 
 - You can have an **aggregate declared with `class`** if it satisfies the requirements:
 
@@ -86,6 +86,27 @@ private:
 
 > [!IMPORTANT]
 > According to C++ standard `[dcl.init.aggr]`, an aggregate cannot have any `private` or `protected` non-static data members. Therefore, adding even a single `private:` member to a `struct` immediately destroys its aggregate status, making `{}` aggregate initialization impossible unless a matching constructor is provided.
+
+### Full Aggregate Requirements (C++20)
+
+An aggregate is an array, or a class with:
+
+| Requirement | Notes |
+|---|---|
+| No user-declared or inherited constructors | **C++20** counts `= default` and `= delete` too. C++11–17 only rejected user-*provided* or `explicit` constructors, so `S() = default;` was still an aggregate |
+| No `private`/`protected` **non-static** data members | private **static** members and member functions are fine |
+| No virtual functions | |
+| No virtual, `private` or `protected` base classes | public bases allowed since **C++17** |
+
+Allowed in an aggregate: member functions (including `const` ones), static members, a destructor, assignment operators, `const` and reference members, default member initializers (C++14), public bases (C++17).
+
+```cpp
+struct DefaultedCtor { int x; DefaultedCtor() = default; };
+static_assert(!std::is_aggregate_v<DefaultedCtor>);   // C++20; it WAS an aggregate in C++17
+struct ConstAndRef { const int c; int& r; };
+static_assert(std::is_aggregate_v<ConstAndRef>);      // const/reference members keep aggregate status
+```
+
 
 
 ### Aggregate Initialization vs. Constructor (List) Initialization
@@ -146,6 +167,25 @@ Point q{.y = 5};             // x is value-initialized to 0
 > Designated initializers **only work on aggregates**. Types with user-declared constructors cannot use them.
 > Order must match declaration order in C++20 (unlike C99 which allowed out-of-order).
 
+### Declaration Keywords on Data Members
+
+Which keywords a data member can carry (full rules: [cheat sheet](../../Declaration_Keywords_Cheat_Sheet.md), Sections 5.3–5.4):
+
+| Keyword on a non-static data member | Effect | Covered in |
+|---|---|---|
+| `const`, reference (`T&`) | per-object constant; deletes copy/move assignment | [Section 3](#const-member-variables-const-non-static-data-members) |
+| `mutable` | modifiable even in `const` objects | [Section 3](#mutable-data-members) |
+| `volatile` | every access is a real memory access; the class is no longer a literal type | [Section 3](#volatile-and-const-volatile-member-functions) |
+| `alignas(N)` | alignment of the member (and so of the class) | |
+| `[[no_unique_address]]` (C++20) | an empty member may take no space | [Chapter 24](../24_Inheritance/Readme.md) |
+| `[[deprecated]]`, `[[maybe_unused]]` | diagnostics (g++ 11 ignores `[[maybe_unused]]` on members) | |
+| bit-field `: N` | uses N bits; default member initializer allowed since C++20 | |
+| `static` | makes it a **static** data member, which may then be `inline`, `constexpr`, `constinit`, `thread_local`, or use `auto` | [Chapter 15](../15_More_on_Classes/Readme.md) |
+
+> [!IMPORTANT]
+> **Not allowed** on a non-static data member: `constexpr`, `constinit`, `inline`, `extern`, `thread_local`, `register`, `auto` (as the type).
+
+
 ### The Class Invariant Problem
 For class types which include structs, classes, and unions:
 - Perhaps the biggest difficulty with structs is that **they do not provide an effective way to document and enforce class invariants.**
@@ -157,6 +197,7 @@ For class types which include structs, classes, and unions:
 - [`2_partial_brace_init.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/14_Introduction_to_classes/14_1_Introduction_to_classes/2_partial_brace_init.cpp) — Partial brace initialization: remaining members value-initialized (zeroed), not left indeterminate
 - [`3_cpp14_default_member_init.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/14_Introduction_to_classes/14_1_Introduction_to_classes/3_cpp14_default_member_init.cpp) — C++14: default member initializers are allowed in aggregates; defaults vs. explicit override
 - [`4_cpp20_designated_initializers.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/14_Introduction_to_classes/14_1_Introduction_to_classes/4_cpp20_designated_initializers.cpp) — C++20 designated initializers (`.x = 10`) on aggregates; only works on aggregates, order rules
+- [`5_aggregate_rules_and_data_member_keywords.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/14_Introduction_to_classes/14_1_Introduction_to_classes/5_aggregate_rules_and_data_member_keywords.cpp) — Full C++20 aggregate rules checked with `std::is_aggregate_v`, struct vs class default base access, and every keyword a data member can (and cannot) carry
 
 ---
 
@@ -215,6 +256,71 @@ struct Widget2
 - **A class type with a constructor is no longer an aggregate**, and we want our structs to remain aggregates.
 - If your class type has no data members, **prefer using a namespace**.
 
+### Declaration Keywords on Member Functions (Overview)
+
+Every keyword a member function can carry, and where it is covered in depth (full rules: [cheat sheet](../../Declaration_Keywords_Cheat_Sheet.md), Sections 5.6–5.7):
+
+| Keyword | Effect | Covered in |
+|---|---|---|
+| `inline` | implicit for in-class definitions (ODR) | this section |
+| trailing `const`, `volatile` | type of `this`; callable on const / volatile objects | [Section 3](#const-member-functions) |
+| trailing `&` / `&&` | callable on lvalues / rvalues only | [Chapter 15](../15_More_on_Classes/Readme.md#10-ref-qualifiers) |
+| `static` | no `this`; called as `Class::f()` | [Chapter 15](../15_More_on_Classes/Readme.md#7-static-member-functions) |
+| `constexpr` / `consteval` | may / must run at compile time | [Section 15](#15-constexpr-aggregates-and-classes), [F_Constexpr_functions](../F_Constexpr_functions/Readme.md) |
+| `noexcept` | promises not to throw | [Chapter 27](../27_Exceptions/Readme.md) |
+| `virtual`, `override`, `final`, `= 0` | dynamic dispatch | [Chapter 25](../25_Virtual_Functions/Readme.md) |
+| `explicit` | conversion operators only | [Chapter 21](../21_Operator_Overloading/Readme.md) |
+| `= default` / `= delete` | generated / forbidden | [Sections 9](#9-default-constructors-and-default-arguments) and [12](#12-introduction-to-the-copy-constructor) |
+| `friend` | grants access to a non-member or another class's member | [Chapter 15](../15_More_on_Classes/Readme.md#8-friend-non-member-functions) |
+| `[[nodiscard]]`, `[[deprecated]]` | warning for an ignored result / any use | |
+| explicit object parameter (C++23) | `int f(this const S& self)`: deducing this | [Chapter 15](../15_More_on_Classes/Readme.md) |
+| `static operator()` / `operator[]` (C++23) | operators without an object | |
+
+> [!IMPORTANT]
+> **Not allowed** on member functions: `mutable`, `thread_local`, `extern`, `constinit`, `register`.
+
+### Member Functions Defined Outside the Class: Which Keywords Are Repeated?
+
+| Where | Keywords | Error if wrong |
+|---|---|---|
+| In-class declaration **only** | `static`, `virtual`, `override`, `final`, `explicit`, `friend`, default arguments, `= 0` | e.g. *"'virtual' outside class declaration"*, *"virt-specifiers ... not allowed outside a class definition"* |
+| **Both** declaration and definition | `const`, `volatile`, `&` / `&&` | *"no declaration matches"* |
+| **Both** | `noexcept` | *"different exception specifier"* |
+| **Both** | `constexpr` / `consteval` | *"redeclaration differs in 'constexpr'"* |
+| Either | `inline` (write it on the definition when it sits in a header), attributes such as `[[nodiscard]]` (put them on the in-class declaration) | |
+
+```cpp
+class Account
+{
+public:
+    explicit Account(int balance);
+    static int count();
+    virtual int fee() const;
+    int balance() const noexcept;
+};
+Account::Account(int balance) : m_balance{ balance } {}   // no explicit
+int Account::count() { return s_count; }                  // no static
+int Account::fee() const { return 1; }                    // no virtual, const repeated
+int Account::balance() const noexcept { return m_balance; }
+```
+
+- `= default` may be written on an out-of-class definition. `= delete` must be on the **first** declaration (g++ 11 silently accepts a later `= delete`; GCC 14 warns).
+- A pure virtual function may still be defined outside the class (without `= 0`).
+
+### What Member Functions Can and Cannot Be Overloaded On
+
+| Can overload on | Cannot overload on |
+|---|---|
+| parameter list | return type alone |
+| trailing `const` / `volatile` | `static` vs non-static with the same parameters |
+| ref-qualifier (`&`, `&&`, `const &`); if one overload with the same parameters has one, all must | `noexcept` alone |
+
+- A temporary (rvalue) can call a non-const member function that has no ref-qualifier.
+
+> [!NOTE]
+> **C++20 modules:** inside a named module, a member function defined in the class is **not** implicitly `inline` (P1779). The implicit-inline rule applies to ordinary headers and the global module.
+
+
 ### 📁 Code Examples
 - [`1_member_function_example.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/14_Introduction_to_classes/14_2_Member%20functions/1_member_function_example.cpp) — Basic member function usage
 - [`2_member_funtions_overload.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/14_Introduction_to_classes/14_2_Member%20functions/2_member_funtions_overload.cpp) — Member function overloading
@@ -222,6 +328,9 @@ struct Widget2
 - [`4_member_vs_nonmember.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/14_Introduction_to_classes/14_2_Member%20functions/4_member_vs_nonmember.cpp) — Same operation as a member function (implicit object) vs. a non-member function (object passed explicitly); also shows member functions on a `class`, not only a `struct`
 - [`5_struct_ctor_breaks_aggregate_and_namespace.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/14_Introduction_to_classes/14_2_Member%20functions/5_struct_ctor_breaks_aggregate_and_namespace.cpp) — A user-declared constructor removes a struct's aggregate status (verified via `std::is_aggregate_v`); and when a type would have no data members, prefer a namespace
 - [`6_odr_implicit_inline/`](file:///home/prashanth/Learnings/learncpp/OOPs/14_Introduction_to_classes/14_2_Member%20functions/6_odr_implicit_inline) — **Multi-file example:** two translation units both include a class whose member functions are defined in-class; they link with no "multiple definition" error because in-class member functions are implicitly `inline` (ODR-exempt). See the folder's `README.md` for the build command and the non-inline contrast that *does* fail to link.
+- [`7_member_function_keywords_overview.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/14_Introduction_to_classes/14_2_Member%20functions/7_member_function_keywords_overview.cpp) — One class using every keyword a member function can carry (`const`, `volatile`, `&`/`&&`, `static`, `constexpr`, `consteval`, `noexcept`, `virtual`/`override`/`final`/`= 0`, `explicit` conversion, `= default`/`= delete`, hidden `friend`, `[[nodiscard]]`, `[[deprecated]]`, C++23 deducing this and `static operator()`), plus the invalid ones
+- [`8_out_of_class_definition_keyword_rules.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/14_Introduction_to_classes/14_2_Member%20functions/8_out_of_class_definition_keyword_rules.cpp) — Which keywords stay on the in-class declaration, which must be repeated on an out-of-class definition, and the error for each mistake
+- [`9_member_function_overloading_rules.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/14_Introduction_to_classes/14_2_Member%20functions/9_member_function_overloading_rules.cpp) — Overloading on `const` and ref-qualifiers; return type alone, static vs non-static, mixed ref-qualifiers and `noexcept` alone are errors
 
 ---
 
@@ -427,6 +536,32 @@ PtrToConstMember c2{ &x };  c2.p = &y;   /* *c2.p = 20; ERROR */
 - Const member functions **may be called on non-const objects**.
 - Const objects via pass by const reference.
 - Member function const and non-const overloading.
+
+### `const` Is Part of the Signature: Overriding and Ref-Qualifiers
+
+For virtual functions the trailing `const` must match exactly:
+
+```cpp
+struct Shape  { virtual int area() const { return 0; } };
+struct Buggy  : Shape { int area() { return 9; } };            // does NOT override: hides Shape::area
+struct Checked : Shape { int area() override { return 9; } };  // ERROR: marked 'override', but does not override
+const Shape& s{ Buggy{} };   // s.area() == 0: Shape's version runs (silent bug)
+```
+
+- GCC 14 warns about `Buggy` with `-Wall` (*"was hidden"*, `-Woverloaded-virtual`). Always write `override` ([Chapter 25](../25_Virtual_Functions/Readme.md)).
+
+`const` combined with ref-qualifiers ([Chapter 15](../15_More_on_Classes/Readme.md#10-ref-qualifiers)):
+
+| Form | Callable on |
+|---|---|
+| `f() const` | any object: const or non-const, lvalue or rvalue |
+| `f() const &` | also any object (a `const &` binds rvalues), unless an `&&` overload exists |
+| `f() &` | non-const lvalues only |
+| `f() &&` | rvalues only (temporaries, `std::move(x)`) |
+| `f() const &&` | const rvalues (rare; e.g. `= delete` it to forbid calls on const temporaries) |
+
+- Typical pair: `const T& get() const &` and `T get() &&` (move the member out of a temporary).
+- `const` and `noexcept` are independent (`int size() const noexcept` is common). `const` and `static` never combine. `const` and `constexpr` are independent since C++14 ([below](#constexpr-member-functions-are-not-implicitly-const-since-c14)).
 
 ### Static Member Functions Cannot Be Const
 - The trailing `const` of a member function qualifies the **implicit object** (`*this`).
@@ -799,6 +934,7 @@ constexpr Account fixed{ 7, 500 };
 - [`22_const_member_disables_assignment_and_move.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/14_Introduction_to_classes/14_3_Const_class_objects_n_const_member_functions/22_const_member_disables_assignment_and_move.cpp) — Copy construction works, but assignment, `std::swap`, `vector::erase` and `std::sort` fail; "moving" a `const std::string` member leaves the source string intact because it was copied
 - [`23_const_member_alternatives.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/14_Introduction_to_classes/14_3_Const_class_objects_n_const_member_functions/23_const_member_alternatives.cpp) — Core Guidelines C.12 alternative (private non-const member + getter) stays sortable and swappable; `static constexpr` class-wide constant; `int* const` vs `const int*` members
 - [`24_constexpr_in_class_context.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/14_Introduction_to_classes/14_3_Const_class_objects_n_const_member_functions/24_constexpr_in_class_context.cpp) — One `Account` class using every qualifier side by side: `const` member, rejected non-static `constexpr` member, `static const`/`static constexpr`/`static constinit` members, `constexpr` constructor, `constexpr const` vs `constexpr` non-const member functions, and a `constexpr` object
+- [`25_const_in_signature_override_and_ref_qualifiers.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/14_Introduction_to_classes/14_3_Const_class_objects_n_const_member_functions/25_const_in_signature_override_and_ref_qualifiers.cpp) — A missing `const` hides instead of overriding (and `override` catches it); `const &` / `&&` getters; deleting `const &&`; `const noexcept` getters
 
 ---
 
