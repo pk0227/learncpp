@@ -30,6 +30,15 @@
     -- Operators that do not modify their operands (e.g. arithmetic operators) should generally return results by value.
     -- Operators that modify their leftmost operand (e.g. pre-increment, any of the assignment operators) should generally return the leftmost operand by reference.
 
+    constexpr operators (all sections of this chapter)
+        -- Overloaded operators are ordinary functions, so they can be constexpr: friend (including "hidden friends" defined
+           inside the class), normal and member forms alike. They then work in static_assert and constexpr variables, and
+           still work at runtime. Operators that modify their operand (+=, ++) can be constexpr too (C++14).
+        -- User-defined literals are operator overloads too: constexpr long double operator""_km(long double km);
+           consteval (C++20) literal operators also VALIDATE the literal at compile-time (300_byte can be rejected).
+           Standard literals (s, sv, ms, h, ...) are constexpr where the type allows it.
+        -- Example: 21_1_.../4_constexpr_operators_and_user_defined_literals.cpp
+
 2 — Overloading the arithmetic operators using friend functions
     -- Note that all of the arithmetic operators are binary operators -- meaning they take two operands -- one on each side of the operator. 
     -- All four of these operators are overloaded in the exact same way.
@@ -78,6 +87,10 @@
                To address this, we can have our overloaded operator>> determine whether any of the values that were extracted are semantically invalid.
                If so, manually put the input stream in failure mode. This can be done by calling std::cin.setstate(std::ios_base::failbit);.
 
+    -- operator<< / operator>> should NOT be constexpr: std::ostream/std::istream are not literal types and their
+       operations are not constexpr (g++ 11 rejects the declaration; g++ 14 accepts it under C++23 P2448, but it can never be
+       evaluated at compile-time).
+
 5 — Overloading operators using member functions
     -- The overloaded operator must be added as a member function of the left operand.
     -- The left operand becomes the implicit *this object
@@ -118,6 +131,13 @@
         -- In C++20, the three-way comparison operator (<=>), also known as the spaceship operator, was introduced.
         -- When operator<=> is implemented (or defaulted via = default), the compiler can automatically synthesize relational comparisons (<, <=, >, >=).
         -- Defining or defaulting operator== (= default) also automatically generates operator!= in C++20.
+
+    -- Defaulted operator== and operator<=> are implicitly constexpr and noexcept when the members' comparisons are.
+    -- A USER-WRITTEN operator<=> does NOT generate operator== ("no match for 'operator=='"): default or write operator==
+       separately (== can often be implemented faster than <=>, e.g. comparing sizes first). Only a defaulted <=> brings a
+       defaulted ==.
+    -- Because comparisons are constexpr, C++20 constexpr algorithms can sort user-defined types at compile-time.
+    -- Example: 21_6_.../2_constexpr_comparisons_and_spaceship.cpp
 
 8 — Overloading the increment and decrement operators
     -- Overloading the increment (++) and decrement (--) operators is pretty straightforward, with one small exception. There are actually two versions of the increment and decrement operators: 
@@ -161,6 +181,13 @@
         The function parameter does not need to be an integral type 
             -- You could define your overloaded operator[] to take a double, a std::string, or whatever else you like.
             -- Overloading operator[] to take a std::string parameter can be useful when writing certain kinds of classes, such as those that use words as indices.
+
+    constexpr operator[]
+        -- The const/non-const operator[] pair can be constexpr. An out-of-range index during constant evaluation is UB, so the
+           compiler must reject it: a bad CONSTANT index is a compile error instead of silent corruption.
+        -- C++23 (GCC 12/13+): multidimensional operator[](row, col); static operator[] for stateless types; and "deducing this"
+           (auto& operator[](this auto& self, std::size_t i)) replaces the const/non-const pair with ONE function.
+        -- Example: 21_8_.../6_constexpr_subscript_operator.cpp
         
 10 — Overloading the parenthesis operator
     -- The parenthesis operator (operator()) is a particularly interesting operator in that it allows you to vary both the type AND number of parameters it takes.
@@ -172,6 +199,13 @@
         -- Operator() is also commonly overloaded to implement functors (or function object), which are classes that operate like functions. 
            The advantage of a functor over a normal function is that functors can store data in member variables (since they are classes).
         -- Functors can also have other member functions.
+
+     constexpr functors
+        -- operator() can be constexpr: a constexpr functor can be called in static_assert or even to compute a template
+           argument (Fixed<Scale{ 3 }(4)>). Lambdas are compiler-generated functors, implicitly constexpr since C++17.
+        -- C++23 static operator() for stateless functors (GCC 13+): callable as Add::operator()(1, 2), no hidden this.
+        -- Functors are often passed to constexpr algorithms (C++20), e.g. std::count_if, at compile-time.
+        -- Example: 21_9_.../3_constexpr_functors.cpp
 
 11 — Overloading typecasts
     -- By default, C++ doesn’t know how to convert any of our program-defined classes.
@@ -208,6 +242,16 @@
             -- When you do not want the type being constructed to be aware of the type being converted from. This can be helpful for avoiding circular dependencies.
 
         -- We should avoid defining both an overloaded typecast and a converting constructor that can serve the same conversion. Because, the result can be ambiguous (resulting in a compile error). 
+
+    constexpr typecasts and explicit(bool)
+        -- Conversion operators can be constexpr. explicit operator bool still works in conditions (contextual conversion),
+           including if constexpr and static_assert, but not in copy-initialization.
+        -- Trap: if the class ALSO has an implicit operator int(), "bool b = obj;" compiles through int -> bool, silently
+           defeating the explicit operator bool.
+        -- C++20 explicit(bool): explicit takes a constant expression, so a template can be explicit for some types and
+           implicit for others: template <typename U> explicit(!std::is_convertible_v<U, T>) Wrapper(U u);
+           (std::pair, std::optional and std::tuple constructors use this.)
+        -- Example: 21_10_.../2_constexpr_typecasts_and_explicit_bool.cpp
    
 12 — Overloading the assignment operator
     -- The copy assignment operator (operator=) is used to copy values from one object to another already existing object.
@@ -229,6 +273,9 @@
         -- Just like other constructors and operators, you can prevent assignments from being made by making your copy assignment operator private or using the delete keyword.
         -- Note that if your class has const members, the compiler will instead define the implicit operator= as deleted. This is because const members can’t be assigned, so the compiler will assume your class should not be assignable.
         -- If you want a class with const members to be assignable (for all members that aren’t const), you will need to explicitly overload operator= and manually assign each non-const member.
+
+    -- operator= can be constexpr (C++14); the self-assignment check (this != &other) is a valid constant expression, and a
+       defaulted operator= is implicitly constexpr when possible.
     
 13 — Shallow vs. deep copying
      Shallow copying
@@ -245,6 +292,14 @@
     Rule of Three
         -- If a class requires a user-defined destructor, copy constructor, or copy assignment operator, it almost certainly requires all three (the "Rule of Three").
         -- In modern C++ (with move semantics covered in Chapter 22), this expands to the "Rule of Five" (adding move constructor and move assignment operator), or the "Rule of Zero" (favoring classes that manage resources automatically via RAII wrappers so that no custom copy/move/destruct operations need to be written).
+
+    Deep copies checked at compile-time (C++20)
+        -- A class that owns heap memory can be fully constexpr (constexpr constructor, copy constructor, copy assignment and
+           destructor using new/delete), if everything is freed before the evaluation ends (Chapter 19).
+        -- Constant evaluation CHECKS the memory management: with only the implicit (shallow) copy constructor, both copies
+           delete the same pointer. At runtime that is silent UB; at compile-time it is an error ("deallocation of already
+           deallocated storage"). So static_assert on a copy test proves the Rule of Three is implemented correctly.
+        -- Example: 21_11_.../3_constexpr_assignment_and_deep_copy.cpp
 
 14 — Overloading operators and function templates
     -- Function templates can be instantiated with user-defined types (classes/structs) in addition to fundamental types.

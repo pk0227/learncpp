@@ -3,9 +3,11 @@
 class Something
 {
 private:
-    //static const int s_idGenerator { 1 };      // This is recommended.
-    //static constexpr int s_idGenerator { 1 };   // constexpr member variable are implicitly inline
-    //static inline int s_idGenerator { 1 };      // This is recommended.
+    // Ways to initialize a static member INSIDE the class (s_idGenerator is incremented below, so it
+    // must stay modifiable: only the last two options compile with s_idGenerator++):
+    //static const int s_idGenerator { 1 };      // in-class init works for const integral types, but const cannot be incremented
+    //static constexpr int s_idGenerator { 1 };  // constexpr member variables are implicitly inline (C++17), but also const
+    //static inline int s_idGenerator { 1 };     // This is recommended for modifiable static members (C++17)
     static inline auto s_idGenerator { 1 };      // Only static members may use type deduction (auto and CTAD)
                                                  // Non-static members may not use auto or CTAD.
     int m_id {};

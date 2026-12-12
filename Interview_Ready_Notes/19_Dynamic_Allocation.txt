@@ -72,7 +72,7 @@
             auto* arr{new int[5]{9,7,5,3,1}}; // List initialization
 
         Length Type: std::size_t
-            • Non-constexpr int → static_cast to std::size_t (narrowing).
+            • Length may be any integral type: new int[n] with int n is NOT narrowing (no {}), no cast/warning needed.
 
         Deallocation (Array Delete):
             delete[] arr;                     // Array form
@@ -135,6 +135,13 @@
         2D Dynamic Array (Rightmost Dimension Constexpr):
             int x{7};  // Non-constexpr
             int (*arr)[5]{new int[x][5]};  // Rightmost must be constexpr
+            // Precisely: every dimension except the FIRST must be constant.
+        Constexpr & dynamic allocation:
+            • C++20: new/delete in constant evaluation if freed before it ends.
+            • Compile-time catches: delete vs delete[], double delete, use-after-free, leaks.
+            • Placement new not constexpr until C++26 → use std::construct_at/destroy_at (C++20).
+            • constexpr destructor = compile-time RAII; std::unique_ptr constexpr (C++23).
+            • void* → T* static_cast in constant expressions: C++26.
             auto arr{new int[x][5]};       // Simpler with auto
 
         2D Dynamic Array (Fully Dynamic):

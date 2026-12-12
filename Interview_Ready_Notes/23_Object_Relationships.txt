@@ -66,7 +66,7 @@
         ✅ Favor composition over aggregation.
 
         Warning:
-            ❌ "Aggregate" (POD struct) ≠ "Aggregation" (relationship).
+            ❌ "Aggregate" (aggregate-initializable class) ≠ "Aggregation" (relationship).
 
     🔹 5 — STD::REFERENCE_WRAPPER
     -------------------------------------------------------------
@@ -206,5 +206,28 @@
         ✅ Use standard library containers over custom.
         ✅ Provide list assignment if providing list constructor.
         ✅ Use direct init () for size, list init {} for elements.
-        ❌ Don't confuse aggregate (POD) with aggregation (relationship).
+        ❌ Don't confuse aggregate (language term, aggregate initialization) with aggregation (relationship).
         ❌ Don't omit list assignment if providing list constructor.
+
+    🔹 10 — OBJECT RELATIONSHIPS AND CONSTEXPR
+    -------------------------------------------------------------
+        Composition:
+            ✅ Whole + literal-type parts + constexpr ctor → constexpr Creature orc{ "orc", { 4, 7 } };
+            ✅ C++20: whole may own a heap part in constexpr; forgetting delete → compile-time leak error.
+
+        Aggregation / association:
+            ✅ constexpr object may point/refer only to static-storage parts: constexpr Department d{ &g_teacher };
+            ❌ constexpr object pointing at a local → not a constant expression.
+            ✅ Inside a constexpr function: locals can be linked freely (shared parts, Doctor <-> Patient).
+            ✅ Reflexive chains of constexpr globals (prerequisite → prerequisite → ...).
+            • Indirect association by index = most constexpr-friendly.
+            • std::reference_wrapper / std::ref constexpr since C++20.
+
+        Container classes:
+            ✅ Fixed capacity (array + size): constexpr variable possible.
+            ✅ Resizing new[] container: inside constexpr functions only (C++20).
+
+        std::initializer_list:
+            ✅ size/begin/end constexpr (C++14); constexpr list ctors; std::max({ ... }) constexpr.
+            ✅ static_assert(IntArray{ 5 }.length() == 1) proves list-ctor preference.
+            ❌ Modifying elements (const) / using a stored list after its full-expression → compile errors.

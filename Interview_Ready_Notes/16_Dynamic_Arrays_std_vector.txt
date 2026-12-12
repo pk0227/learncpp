@@ -53,7 +53,11 @@
 
         Const/Constexpr:
             const std::vector<int> primes{2, 3, 5};  // Elements also const
-            ❌ std::vector cannot be constexpr (use std::array).
+            ❌ std::vector cannot be a constexpr VARIABLE (use std::array).
+            ✅ C++20: vector usable INSIDE constexpr functions (transient; GCC 12+);
+               compute with vector → copy into std::array → keep the array constexpr.
+            ⚠️ size() IS constexpr (C++20), but a runtime vector's size is not a constant
+               → assert(v.size()...), never static_assert, for vector params.
 
     🔹 4 — LENGTH & INDEXING (SIGN PROBLEM)
     -------------------------------------------------------------

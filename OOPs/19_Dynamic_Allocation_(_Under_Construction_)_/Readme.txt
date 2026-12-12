@@ -57,6 +57,20 @@
         -- Because placement new does not allocate heap memory, you MUST NOT use delete on a placement-new object!
         -- Instead, you must explicitly call the destructor: objPtr->~Type();
         -- This is how standard library containers like std::vector allocate uninitialized raw storage and construct elements on-demand.
+        -- Placement new is NOT usable in constant expressions before C++26 (P2747; GCC 14 does not support it yet).
+           The C++20 constexpr alternative is std::construct_at(ptr, args...) / std::destroy_at(ptr) (<memory>), used with
+           std::allocator<T>::allocate/deallocate. This is how std::vector works inside constexpr functions.
+
+    new and delete at compile-time (C++20)
+        -- new/delete may be used during constant evaluation, if every allocation is freed before that evaluation ends
+           ("transient allocation", F_Constexpr_functions Section 8).
+        -- Constant evaluation turns the classic heap bugs into COMPILE ERRORS:
+               delete on a new[] allocation   → "non-array deallocation of object allocated with array allocation"
+               deleting twice                 → "deallocation of already deallocated storage"
+               using memory after delete      → "use of allocated storage after deallocation in a constant expression"
+               forgetting delete              → "allocated storage has not been deallocated"
+           (Only the compile-time calls are checked; the same bugs at runtime are still silent undefined behavior.)
+        -- new (std::nothrow) is not usable in constant expressions.
 
     Memory leaks
         -- It happens when you allocate memory using new, new[], malloc, etc., but never release it using 
@@ -69,6 +83,9 @@
     -- The new[] operator is called to dynamically allocate arrays.
     -- The length of dynamically allocated arrays has type std::size_t. If we are using a non-constexpr int, 
        we’ll need to static_cast to std::size_t since that is considered a narrowing conversion. 
+       ⚠️ Correction: the length may be any integral type. new int[n] with an int n is NOT a narrowing context (narrowing
+       rules only apply to {} initialization), needs no static_cast, and GCC gives no warning even with -Wconversion or
+       -Wsign-conversion. A negative runtime length makes new throw std::bad_array_new_length.
     
     Dynamically deleting arrays
         -- The array version of delete is delete[].
@@ -103,6 +120,8 @@
        while the object is alive. The resource is released in the destructor, when the object is destroyed. 
     -- The primary advantage of RAII is that it helps prevent resource leaks (e.g. memory not being deallocated) as all 
        resource-holding objects are cleaned up automatically.
+    -- RAII works at compile-time too (C++20): a constexpr constructor allocates with new, a constexpr destructor frees with
+       delete[]. std::unique_ptr is constexpr since C++23 (Chapter 15, constexpr destructors).
     
     A warning about the std::exit() function
     NOTE : If we use the std::exit() function, the program will terminate and no destructors will be called. 
@@ -122,6 +141,8 @@
         auto array { new int[x][5] }; // so much simpler!
 
         NOTE : The rightmost array dimension must be constexpr.
+        Precisely: every dimension EXCEPT THE FIRST (leftmost) must be a constant expression. new int[x][4][5] is fine,
+        new int[x][y] with a runtime y is an error: "array size in new-expression must be constant".
         Otherwise, we can use little complex method.
 
         int** array { new int*[10] }; // allocate an array of 10 int pointers — these are our rows
@@ -175,6 +196,8 @@
        If you need to delete a void pointer, static_cast it back to the appropriate type first.
     -- It is not possible to do pointer arithmetic on a void pointer.
        Because pointer arithmetic requires the pointer to know what size object it is pointing to,
+    -- Constant expressions: static_cast from void* back to the original pointer type is allowed in constant expressions only
+       since C++26 (P2738; GCC 14 with -std=c++26).
 
     NOTE : A void reference doesn't exist. Because, It would not know what type of value it referenced.
     

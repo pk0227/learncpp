@@ -131,11 +131,35 @@ auto fcnPtr{ &add }; // Deduces int (*)(int, int)
 ```
 *Tradeoff*: While convenient, `auto` hides the parameter types and return type from the reader, making code harder to inspect without tooltips.
 
+### Function Pointers and `constexpr`
+
+- A function's address is a constant expression, so a function pointer can be `constexpr` (C++11). Calling through it is a constant expression if the target function is `constexpr`:
+
+```cpp
+constexpr int (*fcnPtr)(int){ &square };
+static_assert(fcnPtr(3) == 9);
+
+using Operation = int (*)(int);
+constexpr std::array<Operation, 3> table{ square, twice, [](int x) { return x - 1; } };   // dispatch table
+static_assert(table[2](6) == 5);
+```
+
+| Code | Result |
+|---|---|
+| `constexpr` pointer to a non-`constexpr` function | ✅ allowed (the address is constant) |
+| Calling it at compile time | ❌ *"call to non-constexpr function"* |
+| `constexpr` sort with a `bool (*)(int, int)` callback | ✅ works inside `static_assert` |
+| `g_addPtr(1)` where the function has a default 2nd argument | ❌ default arguments are not applied through pointers |
+| `constexpr std::function<int(int)> fn{ square };` | ❌ `std::function` is not a literal type |
+
+For compile-time callbacks use function pointers, (`constexpr`) lambdas, or a template parameter.
+
 ### 📁 Code Examples for Section 1
 - [`20_1_Function_Pointers/0_function_pointer_basics.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/20_Functions/20_1_Function_Pointers/0_function_pointer_basics.cpp): Demonstrates basic function pointer syntax, explicit vs implicit invocation, `nullptr` checking, and why default arguments fail through function pointers.
 - [`20_1_Function_Pointers/1_selection_sort_with_callback.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/20_Functions/20_1_Function_Pointers/1_selection_sort_with_callback.cpp): Demonstrates using raw function pointer callbacks to customize selection sort order (ascending vs descending).
 - [`20_1_Function_Pointers/2_selection_sort_with_callback_type_alias.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/20_Functions/20_1_Function_Pointers/2_selection_sort_with_callback_type_alias.cpp): Demonstrates simplifying function pointer callback signatures using `using` type aliases.
 - [`20_1_Function_Pointers/3_selection_sort_with_callback_std_function.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/20_Functions/20_1_Function_Pointers/3_selection_sort_with_callback_std_function.cpp): Demonstrates standard library `std::function<bool(int, int)>` as a flexible callback abstraction.
+- [`20_1_Function_Pointers/4_constexpr_function_pointers.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/20_Functions/20_1_Function_Pointers/4_constexpr_function_pointers.cpp): `constexpr` function pointers, a compile-time dispatch table, a `constexpr` selection sort with callbacks, template callbacks, and errors for calling a non-`constexpr` function, default arguments through a pointer, and `constexpr std::function`.
 
 ---
 
@@ -222,6 +246,11 @@ When the function finishes:
 | **Access** | Direct compile-time offset | Indirect via pointer |
 | **Safety** | No memory leaks; stack overflow risk | Memory leak & dangling pointer risk |
 
+### Compile-Time Evaluation and the Stack/Heap
+
+- Constant evaluation runs inside the compiler, not on the program's call stack, so there is no stack overflow at compile time. Deep recursion is stopped by compiler limits instead ([Section 3](#3--recursion)).
+- Heap memory can be used during constant evaluation since C++20 (`new`/`delete`, `std::vector`), but it must be freed before the evaluation ends (transient allocation, [Chapter 19](../19_Dynamic_Allocation_%28_Under_Construction_%29_/Readme.md)).
+
 ### 📁 Code Examples for Section 2
 - [`20_2_The_stack_n_the_heap/1_stack_overflow.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/20_Functions/20_2_The_stack_n_the_heap/1_stack_overflow.cpp): Demonstrates stack overflow triggered by allocating a large local array on the stack.
 - [`20_2_The_stack_n_the_heap/2_stack_overflow.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/20_Functions/20_2_The_stack_n_the_heap/2_stack_overflow.cpp): Demonstrates stack overflow caused by unbounded recursion exhausting available stack frames.
@@ -274,10 +303,24 @@ int fibonacci(int count) {
 > [!TIP]
 > **Best Practice**: Generally favor **iteration over recursion**, unless recursion significantly simplifies the code and the recursion depth is guaranteed to remain safely bounded.
 
+### Recursion and `constexpr`
+
+- Recursion is allowed in `constexpr` functions since C++11 (where it was the only way to loop); loops since C++14.
+- There is no stack overflow at compile time; the compiler enforces limits and reports an error:
+
+| Limit (GCC flag, default) | Diagnostic | Typical cause |
+|---|---|---|
+| `-fconstexpr-depth`, 512 | *"constexpr evaluation depth exceeds maximum of 512"* | missing termination condition, deep recursion |
+| `-fconstexpr-ops-limit`, 33554432 | *"constexpr evaluation operation count exceeds limit"* | exponential recursion, e.g. naive `fibonacci(80)` |
+
+- GCC caches results of `constexpr` calls it has already evaluated (seen on g++ 11 and GCC 14): `depth(600)` passes after `depth(500)` was evaluated. Do not rely on this.
+- **Memoization at compile time:** use a local `std::array` as the cache. A mutable `static` local is an error in a `constexpr` function before C++23; C++23 (P2242) allows declaring it but not evaluating it; C++23 (P2647) allows `static constexpr` locals (read-only tables).
+
 ### 📁 Code Examples for Section 3
 - [`20_3_Recursion/1_fibonacci_numbers_recursive.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/20_Functions/20_3_Recursion/1_fibonacci_numbers_recursive.cpp): Demonstrates naive exponential-time recursive Fibonacci.
 - [`20_3_Recursion/2_fibonacci_numbers_recursive_memoization.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/20_Functions/20_3_Recursion/2_fibonacci_numbers_recursive_memoization.cpp): Demonstrates memoized recursive Fibonacci using a static cache to achieve linear time complexity.
 - [`20_3_Recursion/3_fibonacci_numbers_iterative.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/20_Functions/20_3_Recursion/3_fibonacci_numbers_iterative.cpp): Demonstrates optimal iterative Fibonacci with $O(n)$ time and $O(1)$ space.
+- [`20_3_Recursion/4_constexpr_recursion_and_limits.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/20_Functions/20_3_Recursion/4_constexpr_recursion_and_limits.cpp): Recursive, memoized (local `std::array`) and iterative Fibonacci at compile time, mutual recursion, C++23 `static constexpr` locals, and the depth / operation-count / static-local errors.
 
 ---
 
@@ -290,8 +333,8 @@ int fibonacci(int count) {
 int main(int argc, char* argv[])
 ```
 - **`argc` (Argument Count)**: An integer containing the total number of arguments passed to the program.
-  - `argc` is always at least `1`, because `argv[0]` is always the program's executable name.
-- **`argv` (Argument Vector)**: A C-style array of `char*` pointers, each pointing to a null-terminated C-style string argument. Length of `argv` is `argc`.
+  - `argc` is usually at least `1`, because `argv[0]` is normally the program's name. The standard only guarantees `argc >= 0` (a program started with an empty argument list gets `argc == 0`).
+- **`argv` (Argument Vector)**: A C-style array of `char*` pointers, each pointing to a null-terminated C-style string argument. It has `argc + 1` elements: `argv[argc]` is always a null pointer.
 
 ```cpp
 #include <iostream>
@@ -339,6 +382,19 @@ int main(int argc, char* argv[]) {
 }
 ```
 
+### Testing Argument Parsing at Compile Time
+
+- `argc` and `argv` exist only at runtime, so they can never be `constexpr`. But a parser taking `std::string_view` and returning `std::optional<int>` can be `constexpr`: `static_assert` tests it, and `main()` calls the same function on `argv[i]`.
+
+```cpp
+static_assert(parseInt("-17") == -17);
+static_assert(!parseInt("2147483648"));   // overflow
+static_assert(!parseInt("12a"));          // invalid character
+```
+
+- `std::stoi` and `std::stringstream` are never `constexpr`. `std::from_chars` (and `std::to_chars`) for **integers** is `constexpr` since C++23 (P2291, `__cpp_lib_constexpr_charconv >= 202207L`, GCC 13+); the floating-point versions are not.
+
 ### 📁 Code Examples for Section 4
 - [`20_4_Command_line_arguments/1_command_line_arguments_strings.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/20_Functions/20_4_Command_line_arguments/1_command_line_arguments_strings.cpp): Demonstrates reading `argc` and iterating through string arguments in `argv`.
 - [`20_4_Command_line_arguments/2_command_line_arguments_integers.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/20_Functions/20_4_Command_line_arguments/2_command_line_arguments_integers.cpp): Demonstrates converting command line arguments to integers safely using `std::stringstream`.
+- [`20_4_Command_line_arguments/3_constexpr_argument_parsing.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/20_Functions/20_4_Command_line_arguments/3_constexpr_argument_parsing.cpp): A `constexpr` `std::string_view` → `std::optional<int>` parser tested with `static_assert` and used on real `argv`, C++23 `constexpr std::from_chars`, and `argv[argc] == nullptr`.

@@ -189,6 +189,35 @@ Since virtual functions are so powerful, why not make every member function virt
 1. **Efficiency**: Resolving a virtual function call takes longer than resolving a regular direct function call because it requires navigating an extra level of indirection through the virtual table.
 2. **Object Memory Overhead**: To make virtual functions work, the compiler must allocate an extra hidden pointer (`*__vptr`) for every single object of a class that has virtual functions. This adds 8 bytes (on 64-bit systems) to every instance, which is significant overhead for small lightweight objects (like a 2D `Point` with two integers).
 
+### `constexpr` Virtual Functions (C++20)
+
+- Before C++20 a virtual function could not be `constexpr`. GCC accepts it in `-std=c++17` as a silent extension; `-pedantic-errors` rejects it. **C++20** (P1064) allows it.
+- A virtual call made during constant evaluation dispatches to the **dynamic type**, exactly like at runtime. The compiler knows the real type of every object during constant evaluation, so it calls the final overrider.
+- A class with virtual functions can still be a literal type, so `constexpr` objects of it can exist (they have a vptr).
+
+```cpp
+constexpr Square g_square{ 3 };
+constexpr const Shape& g_ref{ g_square };        // static type Shape, dynamic type Square
+static_assert(g_ref.area() == 9);                // Square::area, at compile time
+static_assert(g_ref.Shape::area() == 0);         // qualified call: no dispatch
+```
+
+| Rule | Result |
+|---|---|
+| `constexpr` override of a non-`constexpr` virtual (or the reverse) | ✅ allowed |
+| The function actually called at compile time is not `constexpr` | ❌ *"call to non-constexpr function"* |
+| `consteval` virtual overriding / overridden by `consteval` | ✅ allowed (C++20) |
+| `consteval` and non-`consteval` virtual mixed in one hierarchy | ❌ error |
+
+The runtime rules hold at compile time too, and `static_assert` proves them:
+- A virtual call from a base constructor runs the **base** version.
+- Default arguments come from the **static** type, the body from the **dynamic** type (the trap above).
+- A sliced copy (`Shape s{ square };`) calls the `Shape` version.
+- An array of base pointers (`std::array<const Shape*, N>`) can be looped over inside a `constexpr` function.
+
+> [!WARNING]
+> **g++ 11 bug:** when the base has a virtual destructor, the derived class's implicit (or `= default`) destructor is rejected in constant evaluation (*"virtual constexpr Square::~Square() used before its definition"*). Workaround: give each derived class a user-provided `constexpr ~Square() override {}`. GCC 14 accepts the implicit one.
+
 ### 📁 Code Examples for Section 2
 - [`25_2_Virtual functions_n_polymorphism/1_polymorphism.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/25_Virtual_Functions/25_2_Virtual%20functions_n_polymorphism/1_polymorphism.cpp): Shows basic dynamic dispatch with a `Base` class declaring `virtual std::string_view getName() const` and `Derived` providing an override.
 - [`25_2_Virtual functions_n_polymorphism/2_virtual_functions_default_arguments_trap.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/25_Virtual_Functions/25_2_Virtual%20functions_n_polymorphism/2_virtual_functions_default_arguments_trap.cpp): Demonstrates the dangerous mismatch between static compile-time binding of default arguments and dynamic runtime dispatch of virtual functions.
@@ -196,6 +225,7 @@ Since virtual functions are so powerful, why not make every member function virt
 - [`25_2_Virtual functions_n_polymorphism/Function_Hiding_to_Overriding_using_virtual_functions/main.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/25_Virtual_Functions/25_2_Virtual%20functions_n_polymorphism/Function_Hiding_to_Overriding_using_virtual_functions/main.cpp): Demonstrates invoking `rAnimal.speak()` where calls dynamically dispatch to `Dog::speak()` and `Cat::speak()` at runtime.
 - [`25_2_Virtual functions_n_polymorphism/Function_Hiding_to_Overriding_using_virtual_functions/1_arrays_for_derived_types.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/25_Virtual_Functions/25_2_Virtual%20functions_n_polymorphism/Function_Hiding_to_Overriding_using_virtual_functions/1_arrays_for_derived_types.cpp): Shows standard fixed array usage for derived types.
 - [`25_2_Virtual functions_n_polymorphism/Function_Hiding_to_Overriding_using_virtual_functions/2_arrays_for_derived_types.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/25_Virtual_Functions/25_2_Virtual%20functions_n_polymorphism/Function_Hiding_to_Overriding_using_virtual_functions/2_arrays_for_derived_types.cpp): Demonstrates iterating through an array of base pointers (`const Animal*`) and achieving polymorphic behavior via virtual function dispatch.
+- [`25_2_Virtual functions_n_polymorphism/3_constexpr_virtual_functions.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/25_Virtual_Functions/25_2_Virtual%20functions_n_polymorphism/3_constexpr_virtual_functions.cpp): C++20 `constexpr` virtual dispatch on `constexpr` objects and references, base-pointer arrays, constructor calls, the default-argument trap and slicing proven with `static_assert`, mixed `constexpr`/non-`constexpr` overrides, and `consteval` virtual rules.
 
 ---
 
@@ -375,9 +405,29 @@ It is tempting to make every destructor virtual just in case a class is inherite
 | `protected non-virtual` | Base class not intended for polymorphic deletion | Prevents `delete bPtr;` at compile time |
 | `public non-virtual` (`final`) | Standalone concrete leaf class | Zero vtable overhead, cannot be inherited |
 
+### `constexpr` Virtual Destructors (C++20)
+
+- A destructor can be both `constexpr` (C++20, P0784) and `virtual`. With `constexpr` `new`/`delete`, a `Derived` can be created on the heap, owned through a `Base*`, and deleted through the `Base*` at compile time.
+- A defaulted destructor is `constexpr` automatically when it can be (C++20). So `virtual ~Base() = default;` is already a `constexpr` virtual destructor. A destructor with a body needs the keyword: `constexpr virtual ~Base() {}`.
+- Deleting a `Derived` through a `Base*` without a virtual destructor is undefined behavior (only `~Base` runs). If the `Derived` owns memory, constant evaluation reports it (*"allocated storage has not been deallocated"*), so `static_assert` catches a missing virtual destructor. GCC does not diagnose the case where `Derived` owns nothing, so the rule stays: make the base destructor virtual.
+- Destruction order is the same as at runtime (`~Derived`, then `~Base`) and can be checked with `static_assert`.
+- `std::unique_ptr<Base>` owning a `Derived` relies on the same virtual destructor; it is `constexpr` since C++23 ([Chapter 22](../22_Move_Semantics_n_Smart_Pointers/Readme.md)).
+
+```cpp
+constexpr int deleteThroughBase()
+{
+    Base* p{ new Derived{} };   // Derived owns a heap array
+    int v{ p->id() };           // virtual call
+    delete p;                   // virtual destructor: ~Derived frees the array
+    return v;
+}
+static_assert(deleteThroughBase() == 6);   // remove "virtual" from ~Base -> compile-time leak error
+```
+
 ### 📁 Code Examples for Section 4
 - [`25_4_Virtual_destructors_virtual_assignment_n_overriding_virtualization/1_virtual_destructor.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/25_Virtual_Functions/25_4_Virtual_destructors_virtual_assignment_n_overriding_virtualization/1_virtual_destructor.cpp): Demonstrates proper resource cleanup by declaring a virtual destructor in `Base`, ensuring `delete bptr;` invokes `~Derived()` followed by `~Base()`.
 - [`25_4_Virtual_destructors_virtual_assignment_n_overriding_virtualization/2_ignoring_virtualization.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/25_Virtual_Functions/25_4_Virtual_destructors_virtual_assignment_n_overriding_virtualization/2_ignoring_virtualization.cpp): Demonstrates ignoring virtualization and bypassing dynamic dispatch by calling `rBase.Base::getName()` via scope resolution.
+- [`25_4_Virtual_destructors_virtual_assignment_n_overriding_virtualization/3_constexpr_virtual_destructor.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/25_Virtual_Functions/25_4_Virtual_destructors_virtual_assignment_n_overriding_virtualization/3_constexpr_virtual_destructor.cpp): Deleting a `Derived` through a `Base*` at compile time, destruction order checked with `static_assert`, defaulted destructors being `constexpr` automatically, and the compile-time leak error when the destructor is not virtual.
 
 ---
 
@@ -418,9 +468,24 @@ std::cout << op(5, 3); // Indirect function call (late binding)
 - **Early Binding**: Direct CPU jump to function address (faster, enables compiler inlining).
 - **Late Binding**: Must read the address from a pointer or table in memory, then jump to that address. This extra level of indirection incurs a slight runtime performance penalty, but provides tremendous flexibility.
 
+### Compile-Time (`constexpr`) Polymorphism Options
+
+| Technique | Binding | `constexpr` | Mixed container | Notes |
+|---|---|---|---|---|
+| `constexpr` virtual functions | Late (vtable at runtime) | ✅ C++20 | ✅ base pointers | Open set of types; a call during constant evaluation is resolved by the compiler |
+| CRTP (`Base<Derived>`, [Chapter 24](../24_Inheritance/Readme.md)) | Early | ✅ | ❌ no common base | No vptr, calls can be inlined |
+| Deducing this (C++23, P0847) | Early | ✅ | ❌ | `template <typename Self> constexpr int area(this const Self& self)`; CRTP without a template base (`__cpp_explicit_this_parameter`, GCC 14, not g++ 11) |
+| `std::variant` + `std::visit` | Early per alternative | ✅ C++17 | ✅ `std::array<std::variant<...>, N>` | Closed set of types, value semantics |
+
+- `final` helps early binding at runtime: a call through a `final` class (or `final` function) can be devirtualized.
+
+> [!TIP]
+> Interview summary: virtual = open set of types decided at runtime (`constexpr`-capable since C++20); CRTP / deducing this / templates = decided at compile time; `variant` = closed set, value semantics, `constexpr`.
+
 ### 📁 Code Examples for Section 5
 - [`25_5_Early_binding_n_late_binding_virtual_table/1_early_binding.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/25_Virtual_Functions/25_5_Early_binding_n_late_binding_virtual_table/1_early_binding.cpp): Demonstrates early binding where function addresses are known and linked at compile time.
 - [`25_5_Early_binding_n_late_binding_virtual_table/2_dynamic_binding.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/25_Virtual_Functions/25_5_Early_binding_n_late_binding_virtual_table/2_dynamic_binding.cpp): Demonstrates late binding using function pointers selected dynamically at runtime based on user input.
+- [`25_5_Early_binding_n_late_binding_virtual_table/3_compile_time_vs_runtime_polymorphism.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/25_Virtual_Functions/25_5_Early_binding_n_late_binding_virtual_table/3_compile_time_vs_runtime_polymorphism.cpp): `constexpr` virtual vs CRTP vs C++23 deducing this vs `std::variant` + `std::visit`, all evaluated at compile time, plus the vptr size difference.
 
 ---
 
@@ -547,10 +612,18 @@ public:
 ### Pure Virtual Functions and the Virtual Table
 For architectural consistency, abstract base classes still have virtual tables. When a pure virtual function has no definition, its virtual table entry typically holds a null pointer or points to a compiler runtime error handler (often named `__purecall`).
 
+### Abstract Classes, Interface Classes, and `constexpr` (C++20)
+
+- A pure virtual function can be `constexpr`: `constexpr virtual int area() const = 0;`. The class stays abstract and the derived overrides run at compile time, so code written against an interface class can run inside `static_assert`.
+- A pure virtual function **with a definition** can be `constexpr` too (defined outside the class); the derived class calls it with `Base::f()`.
+- Interface pointers can own heap objects during constant evaluation (`new Derived`, then `delete` through the interface).
+- Calling a pure virtual function from a base constructor or destructor is undefined behavior at runtime (usually *"pure virtual method called"* and abort). In a constant expression it is a **compile error**. GCC also warns when it compiles such a constructor.
+
 ### 📁 Code Examples for Section 7
 - [`25_6_Pure_virtual_functions_abstract_base_classes_n_interface_classes/1_animal_polymorphism_pure_virtual_function.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/25_Virtual_Functions/25_6_Pure_virtual_functions_abstract_base_classes_n_interface_classes/1_animal_polymorphism_pure_virtual_function.cpp): Demonstrates making `Animal` an abstract base class using `virtual std::string_view speak() const = 0`, forcing `Dog` and `Cat` to implement overrides.
 - [`25_6_Pure_virtual_functions_abstract_base_classes_n_interface_classes/2_pure_virtual_function_with_definition.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/25_Virtual_Functions/25_6_Pure_virtual_functions_abstract_base_classes_n_interface_classes/2_pure_virtual_function_with_definition.cpp): Demonstrates defining a pure virtual function out-of-line and calling it from a derived class via `Animal::speak()`.
 - [`25_6_Pure_virtual_functions_abstract_base_classes_n_interface_classes/3_interface_class.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/25_Virtual_Functions/25_6_Pure_virtual_functions_abstract_base_classes_n_interface_classes/3_interface_class.cpp): Demonstrates creating an interface class `IErrorLog` and implementing it in concrete derived classes.
+- [`25_6_Pure_virtual_functions_abstract_base_classes_n_interface_classes/4_constexpr_abstract_classes.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/25_Virtual_Functions/25_6_Pure_virtual_functions_abstract_base_classes_n_interface_classes/4_constexpr_abstract_classes.cpp): `constexpr` pure virtual functions, interface classes used in `static_assert`, owning interface pointers at compile time, a `constexpr` pure virtual with a definition, and the pure-virtual-call-from-constructor error.
 
 ---
 
@@ -607,8 +680,17 @@ public:
 4. **Single inheritance applies too**: Even in single inheritance, if class `C` derives from `B`, and `B` derives virtually from `A`, `C` is responsible for initializing `A`.
 5. **Memory overhead**: Classes that inherit from a virtual base class contain an extra pointer offset in their virtual table to locate the shared base subobject in memory.
 
+### Virtual Base Classes and `constexpr`
+
+- Up to C++23, a class with a virtual base class **cannot** have a `constexpr` constructor or destructor (*"has virtual base classes"*), so virtual-inheritance diamonds cannot be used in constant expressions. (g++ 11 wrongly accepts the `constexpr` destructor; GCC 14 rejects both.)
+- This is only about virtual **inheritance**. Virtual functions and ordinary (non-virtual) multiple inheritance are fine in `constexpr`.
+
+> [!NOTE]
+> **C++26** (not in GCC 14): P3533R2 *"constexpr virtual inheritance"* removes this restriction, mainly so `std::ios_base` and streams can become `constexpr` later.
+
 ### 📁 Code Examples for Section 8
 - [`25_7_Virtual_base_classes/1_diamond_problem.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/25_Virtual_Functions/25_7_Virtual_base_classes/1_diamond_problem.cpp): Resolves the diamond problem using virtual inheritance (`virtual public PoweredDevice`), demonstrating that `Copier` directly initializes the single shared `PoweredDevice` instance.
+- [`25_7_Virtual_base_classes/2_virtual_bases_and_constexpr.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/25_Virtual_Functions/25_7_Virtual_base_classes/2_virtual_bases_and_constexpr.cpp): Non-virtual multiple inheritance works in `constexpr`; a virtual base class blocks `constexpr` constructors up to C++23 (C++26 P3533 note).
 
 ---
 
@@ -754,12 +836,39 @@ However, downcasting is justified when:
 - You need access to derived-specific accessors that do not conceptually belong in the base interface.
 - Adding a virtual function to the base class makes no sense because there is no reasonable default implementation.
 
+### Cases Where `dynamic_cast` Does Not Work
+There are several specific scenarios where downcasting with `dynamic_cast` will not work:
+1. **With protected or private inheritance**:
+   - `dynamic_cast` relies on public inheritance that establishes an externally visible "is-a" relationship.
+   - When inheritance is `protected` or `private`, that "is-a" relationship is intentionally encapsulated, so runtime downcasting is disallowed from outside the class hierarchy.
+2. **For non-polymorphic classes**:
+   - Classes that do not declare or inherit at least one virtual function lack a virtual table (`vtable`) and type metadata pointer, meaning no RTTI is generated for the compiler to query at runtime.
+3. **Certain complex hierarchies with virtual base classes**:
+   - In ambiguous virtual inheritance configurations where dynamic paths cannot be uniquely resolved.
+
 ### A Warning About RTTI
 `dynamic_cast` relies on **Runtime Type Information (RTTI)**. Because RTTI increases binary size and memory overhead, some embedded compilers or performance-critical projects allow disabling RTTI (`-fno-rtti`). If RTTI is disabled, `dynamic_cast` will fail to compile or function correctly.
+
+### `dynamic_cast` and `typeid` in Constant Expressions (C++20)
+
+**C++20** (P1327) allows `dynamic_cast` and polymorphic `typeid` in constant expressions. During constant evaluation the compiler knows the dynamic type, so no RTTI lookup is needed.
+
+| Code in a constant expression | Result |
+|---|---|
+| `dynamic_cast<const Square*>(&shape)` | `Square*` or `nullptr`, as at runtime |
+| `dynamic_cast<const Circle&>(shape)` that fails | ❌ compile error (*"reference dynamic_cast failed"*): it would throw `std::bad_cast` |
+| `static_cast<const Circle&>(shape)` to the wrong type | ❌ compile error (*"accessing value of ... through a 'const Circle' glvalue"*); silent UB at runtime |
+| `typeid(shape)` | ✅ C++20 |
+| `typeid(a) == typeid(b)` | ✅ only since C++23 (P1328, `__cpp_lib_constexpr_typeinfo >= 202106L`, GCC 12+) |
+| `typeid(a).name()` | ❌ never `constexpr` |
+
+> [!NOTE]
+> **C++26** (P3068, `constexpr` exceptions) allows throwing and catching during constant evaluation, so a failed reference `dynamic_cast` could be caught there. GCC 14 does not support it yet.
 
 ### 📁 Code Examples for Section 10
 - [`25_9_Dynamic_casting/1_dynamic_cast.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/25_Virtual_Functions/25_9_Dynamic_casting/1_dynamic_cast.cpp): Demonstrates downcasting base pointers to derived pointers using `dynamic_cast` and checking for `nullptr`.
 - [`25_9_Dynamic_casting/2_friend_created_private_class_downcast_to_base.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/25_Virtual_Functions/25_9_Dynamic_casting/2_friend_created_private_class_downcast_to_base.cpp): Demonstrates downcasting considerations with access permissions and inheritance boundaries.
+- [`25_9_Dynamic_casting/3_constexpr_dynamic_cast_and_typeid.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/25_Virtual_Functions/25_9_Dynamic_casting/3_constexpr_dynamic_cast_and_typeid.cpp): C++20 `dynamic_cast` (pointer and reference) and `typeid` in constant expressions, the compile-time errors for a failed reference cast and a wrong `static_cast` downcast, and C++23 `constexpr` `type_info::operator==`.
 
 ---
 

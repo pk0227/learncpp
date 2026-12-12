@@ -33,6 +33,11 @@
         -- In the cases where the classes are derived from other classes, which are themselves derived from other classes,
            C++ always constructs the “first” or “most base” class first. It then walks through the inheritance tree in order and constructs each successive derived class.
 
+    Order of construction at compile time (constexpr)
+        -- The order is the same during constant evaluation. With constexpr constructors (C++11/14) and constexpr
+           destructors (C++20) that log into an array, static_assert can prove: A, B, C constructed, then C, B, A destroyed.
+        -- (Example: 24_1_Order_of_construction_of_derived_classes/2_constexpr_order_of_construction.cpp)
+
 4 — Constructors and initialization of derived classes
     -- The only real difference between this case and the non-inherited case is that before the Derived constructor can do anything substantial, the Base constructor is called first. 
        The Base constructor sets up the Base portion of the object, control is returned to the Derived constructor, and the Derived constructor is allowed to finish up its job.
@@ -70,6 +75,23 @@
             -- This makes all non-default base class constructors available to construct derived class objects directly.
             -- Note that inherited constructors will initialize base members via the selected base constructor, and any derived class members will receive their default member initializers.
             -- Default, copy, and move constructors are not inherited; they are generated or handled by standard class rules.
+
+    constexpr constructors in derived classes
+        -- A derived constexpr constructor calls its base constructor in the member initializer list, as usual. That base
+           constructor must be constexpr too, and every base must be a literal type, or no constexpr object can be made.
+               -- C++20 and earlier: a constexpr constructor calling a non-constexpr base constructor is an error at its
+                  definition ("call to non-constexpr function").
+               -- C++23 (P2448): the definition is allowed, but a constexpr object still cannot be created with it.
+        -- Inherited constructors (using Base::Base;) keep the base constructor's constexpr and explicit properties. Derived
+           members get their default member initializers.
+        -- C++17: a class with public, non-virtual bases and no user-declared constructors or virtual functions is still an
+           AGGREGATE. The base is initialized first:
+               struct Point2D { int x{}; int y{}; };
+               struct Point3D : Point2D { int z{}; };
+               constexpr Point3D p{ { 1, 2 }, 3 };    // or { 1, 2, 3 } with brace elision
+        -- C++20 designated initializers can only name the class's own members: Point3D{ .z = 3 } is OK (the base is
+           value-initialized), Point3D{ .x = 1, .z = 3 } does not compile ("has no non-static data member named 'x'").
+        -- (Example: 24_2_Constructors_n_initialization_of_derived_classes/4_constexpr_derived_constructors.cpp)
 
 5 — Inheritance and access specifiers
     -- Private members can only be accessed by member functions of the same class or friends. This means derived classes can not access private members of the base class directly.
@@ -156,6 +178,16 @@
         -- To make all base class overloads with that name participate in overload resolution alongside the derived class's functions, use a using-declaration in Derived:
                using Base::print;
         -- This brings all overloads of Base::print into Derived's scope so normal overload resolution can select the true best match.
+
+    Proving lookup rules with constexpr
+        -- Name lookup, hiding and overload resolution happen at compile time, so constexpr functions that return "which
+           function ran" let static_assert document them:
+               static_assert(Hiding{}.print(5) == 3);        // Derived::print(double) hides Base::print(int)
+               static_assert(Hiding{}.Base::print(5) == 1);  // qualified call finds the base overload
+               static_assert(Unhiding{}.print(5) == 1);      // using Base::print; brings it back
+        -- A derived "= delete" function or a member made private with a using-declaration (Section 8) is rejected at
+           compile time, but the base version is still reachable through Base:: or a Base&.
+        -- (Example: 24_4_Calling_inherited_functions_n_overriding_behavior/8_constexpr_name_hiding_and_base_calls.cpp)
     
 8 — Hiding inherited functionality
     Changing an inherited member’s access level
@@ -217,6 +249,17 @@
         -- But, there are times and situations when multiple inheritance is the best way to proceed. 
            However, multiple inheritance should be used extremely judiciously.
         -- Many C++ standard libraries use multiple inheritance. 
-            Example : The iostream library objects std::cin and std::cout are both implemented using multiple inheritance!
+            Example : std::iostream (and so std::fstream and std::stringstream) inherits from both std::istream and std::ostream.
+                      (std::cin and std::cout themselves are std::istream / std::ostream, which use single, virtual inheritance from std::ios.)
         
         -- Avoid multiple inheritance unless alternatives lead to more complexity.
+
+    Multiple inheritance, mixins and constexpr
+        -- Non-virtual multiple inheritance works in constexpr. Bases are constructed in declaration order, and converting a
+           Derived* to its second base adjusts the pointer; the round trip with static_cast can be checked by static_assert.
+        -- Ambiguous names are still compile errors; qualify them (d.Left::id()).
+        -- CRTP mixins use static_cast<const Derived&>(*this), which is a constant expression, so mixin code can be constexpr.
+        -- Empty base optimization (EBO): an empty base (such as a stateless mixin) takes no space, so
+           static_assert(sizeof(Price) == sizeof(int)) holds. C++20 [[no_unique_address]] does the same for an empty member.
+        -- Virtual inheritance blocks constexpr constructors up to C++23 (C++26 P3533 lifts it): Chapter 25, Section 8.
+        -- (Example: 24_6_Multiple_inheritance/3_constexpr_multiple_inheritance_and_mixins.cpp)

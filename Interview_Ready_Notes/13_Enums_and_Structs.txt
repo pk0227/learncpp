@@ -20,7 +20,8 @@
         enum Color { red, green, blue };
 
         Properties:
-            • Enumerators are implicitly constexpr.
+            • Enumerators are implicitly constexpr (constant expressions, NOT variables: no &red).
+            • Usable as case labels, array bounds, template args, in static_assert.
             • Distinct types (not interchangeable).
             • Cheap to copy → pass/return by value.
             • Full definition required (forward declaration insufficient).
@@ -36,6 +37,10 @@
 
         Implicit Conversion:
             • Unscoped enums → integral types (constexpr conversion).
+            • Underlying value: std::underlying_type_t (C++14), std::to_underlying (C++23, constexpr).
+            • E e{1}; OK since C++17 ONLY with fixed underlying type (all enum class, enum E : int).
+            • Out-of-range static_cast to enum without fixed type = UB (GCC doesn't diagnose).
+            • Prefer constexpr (not consteval) enum-to-string: must also work at runtime.
             • int → enum: Requires static_cast.
 
         Value Initialization:
@@ -98,6 +103,8 @@
 
         Const/Constexpr Structs:
             const Point origin{0, 0}; // Must initialize
+            constexpr Point p{.x = 1, .y = 2};   // aggregate of literal types → constexpr OK
+            static_assert(sizeof(S) == 24 && offsetof(S, d) == 8);   // lock struct layout
 
     🔹 6 — DESIGNATED INITIALIZERS (C++20)
     -------------------------------------------------------------

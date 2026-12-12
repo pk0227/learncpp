@@ -190,7 +190,8 @@
 
         ✅ Avoid multiple inheritance unless alternatives more complex.
         ✅ Most problems solvable with single inheritance.
-        • Standard library uses (std::cin, std::cout).
+        • Standard library uses: std::iostream inherits std::istream + std::ostream
+          (std::cin / std::cout are istream / ostream: single, virtual inheritance from std::ios).
 
     🔹 11 — BEST PRACTICES
     -------------------------------------------------------------
@@ -202,3 +203,24 @@
         ✅ Avoid multiple inheritance unless necessary.
         ❌ Don't initialize inherited members in derived initializer list.
         ❌ Don't access base private members directly.
+
+    🔹 12 — INHERITANCE AND CONSTEXPR (C++11 → C++23, C++26 NOTES)
+    -------------------------------------------------------------
+        Constructors:
+            • Derived constexpr ctor → base ctor must be constexpr; all bases must be literal types.
+            • Non-constexpr base ctor: C++20 error at definition; C++23 (P2448) definition OK, constexpr object still fails.
+            • using Base::Base; inherits constexpr + explicit.
+            • Order proven by static_assert: A, B, C constructed → C, B, A destroyed (constexpr dtors: C++20).
+
+        Aggregates with bases (C++17):
+            struct Point3D : Point2D { int z{}; };
+            constexpr Point3D p{ { 1, 2 }, 3 };        // or { 1, 2, 3 }
+            ✅ Point3D{ .z = 3 }   ❌ Point3D{ .x = 1, .z = 3 } (designators name own members only)
+
+        Lookup at compile time:
+            • static_assert(Hiding{}.print(5) == 3) documents name hiding; using Base::print; restores overloads.
+
+        Multiple inheritance / mixins:
+            ✅ Non-virtual MI constexpr; pointer adjustment round trip with static_cast.
+            ✅ CRTP mixins constexpr; EBO: sizeof(Derived) == sizeof(own members); C++20 [[no_unique_address]].
+            ❌ Virtual base → no constexpr ctor up to C++23 (C++26 P3533 allows).

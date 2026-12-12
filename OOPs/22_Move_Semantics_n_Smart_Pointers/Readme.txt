@@ -158,6 +158,23 @@
 
         -- Since C++17, when you initialize an object from a prvalue, the compiler must directly construct the object in place - this is called mandatory copy elision or guaranteed copy elision. This is NOT an optimization that can be disabled - it's part of the C++ language specification.
 
+    constexpr and move semantics (C++11 -> C++20)
+        -- Move constructors and move assignment can be constexpr like any other constructor or member function.
+           A defaulted move (= default, or the implicit one) is constexpr automatically when every member's move is.
+        -- C++20: a class that OWNS heap memory can be fully constexpr (constexpr new/delete and a constexpr destructor,
+           Chapter 19 and F_Constexpr_functions). So a real Rule-of-Five class can be copied, moved and swapped inside a
+           constant expression, as long as all memory is freed before the evaluation ends.
+        -- std::exchange and std::swap are constexpr since C++20 (in C++17 they are not). The usual constexpr move:
+               constexpr Buffer(Buffer&& other) noexcept
+                   : m_data{ std::exchange(other.m_data, nullptr) }, m_size{ std::exchange(other.m_size, 0) } {}
+        -- Constant evaluation CHECKS your move code. Inside static_assert these bugs are compile errors, while at runtime
+           they are silent undefined behavior or a leak:
+               -- move ctor copies the pointer but does not null the source -> "deallocation of already deallocated storage"
+               -- move assignment does not delete its old buffer             -> "allocated storage has not been deallocated"
+               -- reading a moved-from (null) buffer                        -> "dereferencing a null pointer"
+        -- So static_assert(testMove()) works as a compile-time unit test of the Rule of Five.
+           (Example: 22_3_Move_constructors_n_move_assignment/7_constexpr_move_semantics.cpp)
+
 4 — std::move
     -- Because making copies can be inefficient, switch from copy semantics to move semantics are recommended.
     -- But, we don’t have a way to invoke the move semantics instead of copy semantics.
@@ -185,7 +202,19 @@
     
     -- There is a useful variant of std::move() called std::move_if_noexcept() that returns a movable r-value if the object has a noexcept move constructor, otherwise it returns a copyable l-value.
 
-5 — std::unique_ptr
+    Critical Pitfall: std::move on const objects silently copies!
+        -- If an object is declared const (e.g. const std::string s = "Hello";), calling std::move(s) produces const std::string&&.
+        -- Because move constructors require non-const r-value references (std::string&&), const std::string&& CANNOT bind to them.
+        -- Consequently, the compiler falls back to the copy constructor (const std::string&), silently performing an expensive deep copy!
+        -- The code compiles without errors or warnings, but move semantics is completely defeated. Never declare objects const if you intend to move from them.
+
+    std::move, std::forward and constexpr
+        -- std::move, std::forward and std::move_if_noexcept are constexpr (since C++14) and noexcept. They are only casts,
+           so they work in constant expressions and in unevaluated contexts: noexcept(std::move(x)) is true.
+        -- std::swap and std::exchange became constexpr in C++20.
+        -- The const pitfall also happens at compile time: a constexpr test with copy/move counters shows that
+           std::move on a const object calls the copy constructor (copies == 1, moves == 0).
+
     -- Smart pointer is that it manages a dynamically allocated resource provided by the user of the smart pointer, and ensures the dynamically allocated object is properly cleaned up at the appropriate time (usually when the smart pointer goes out of scope).
     -- Because of this, smart pointers should never be dynamically allocated themselves (otherwise, there is the risk that the smart pointer may not be properly deallocated, which means the object it owns would not be deallocated, causing a memory leak).
     -- By always allocating smart pointers on the stack (as local variables or composition members of a class), we’re guaranteed that the smart pointer will properly go out of scope when the function or object it is contained within ends, 
@@ -259,6 +288,23 @@
         -- If using a function pointer (e.g., std::unique_ptr<FILE, decltype(&fclose)>), sizeof(unique_ptr) doubles because it must store the pointer to the cleanup function.
         -- Contrast with std::shared_ptr: In std::shared_ptr, the deleter is type-erased inside the control block and is NOT part of the smart pointer type.
 
+    constexpr std::unique_ptr (C++23)
+        -- C++23 (P2273, __cpp_lib_constexpr_memory >= 202202L) makes almost all of std::unique_ptr constexpr:
+           constructors, destructor, std::make_unique, std::make_unique_for_overwrite, move, reset, release, get,
+           operator*, operator->, operator[] for unique_ptr<T[]>, comparisons, and custom deleters with a constexpr operator().
+           Not constexpr: operator<<. Needs GCC 12+ with -std=c++23 (g++ 11: "non-literal type").
+        -- The C++20 transient allocation rule applies: memory allocated during constant evaluation must be freed before it ends.
+               -- unique_ptr used inside a constexpr function            -> OK (its destructor frees the memory)
+               -- constexpr std::unique_ptr<int> p{};                     -> OK (null, nothing to free)
+               -- constexpr std::unique_ptr<int> p{ std::make_unique<int>(1) }; -> ERROR (memory would outlive the evaluation)
+               -- release() without a matching delete                    -> ERROR ("allocated storage has not been deallocated")
+        -- Works with polymorphism: unique_ptr<Base> owning a Derived calls a constexpr virtual function and a constexpr
+           virtual destructor at compile time (C++20 constexpr virtual, Chapter 25).
+        -- Before C++23: the default and nullptr constructors are still constexpr (since C++11), so an EMPTY unique_ptr global
+           can be constinit (C++20). It is constant-initialized (no static initialization order fiasco) and assigned at runtime:
+               constinit std::unique_ptr<Logger> g_logger{};
+        -- (Example: 22_5_std_unique_ptr/4_constexpr_unique_ptr.cpp)
+
 6 — std::shared_ptr
     -- std::shared_ptr is meant to solve the case where you need multiple smart pointers co-owning a resource.
     -- Internally, std::shared_ptr keeps track of how many std::shared_ptr are sharing the resource.
@@ -273,6 +319,14 @@
         -- std::make_shared() can (and should) be used to make a std::shared_ptr.
         -- The reasons for using std::make_shared() are the same as std::make_unique() 
             -- std::make_shared() is simpler and safer (there’s no way to create two independent std::shared_ptr pointing to the same resource but unaware of each other).
+        
+        The Tradeoff of std::make_shared: Memory Retention with std::weak_ptr
+            -- Because std::make_shared combines the managed object and control block into a single contiguous allocation,
+               the underlying memory cannot be freed by operator delete until both the strong count and weak count reach zero.
+            -- If all std::shared_ptr instances are destroyed, the managed object's destructor runs immediately, but the memory
+               occupied by the object cannot be deallocated until all std::weak_ptr observers are also destroyed.
+            -- If keeping memory minimal for huge objects observed by long-lived weak_ptrs is critical, separate allocation via 
+               std::shared_ptr<T>(new T) allows the object's memory to be freed as soon as strong count hits zero.
     
     Digging into std::shared_ptr
         -- Unlike std::unique_ptr, which uses a single pointer internally, std::shared_ptr uses two pointers internally.
@@ -314,6 +368,22 @@
         -- shared_from_this() accesses the existing control block that already owns the object and returns a new std::shared_ptr sharing that same control block.
         -- Critical requirement: The object must already be owned by an existing std::shared_ptr before calling shared_from_this(). Calling shared_from_this() on a raw stack-allocated object or raw pointer that is not managed by a shared_ptr throws std::bad_weak_ptr.
 
+    std::shared_ptr, std::weak_ptr and constexpr
+        -- Up to C++23, std::shared_ptr and std::weak_ptr are NOT literal types (their destructor updates an atomic reference
+           count and is not constexpr):
+               -- constexpr std::shared_ptr<int> p{};                     -> ERROR ("not literal"), even when null
+               -- make_shared inside a constant-evaluated function        -> ERROR
+                  (C++20 rejects the non-literal local variable in any constexpr function; C++23 (P2448) allows writing the
+                  function, but calling it at compile time still fails.)
+        -- Their default and nullptr constructors are constexpr, so empty ones can be constinit (C++20):
+               constinit std::shared_ptr<Config> g_config{};   constinit std::weak_ptr<Config> g_observer{};
+           constinit only needs constant initialization, not a literal type or constant destruction.
+        -- C++26 (note, not available in GCC 14): P3037R6 "constexpr std::shared_ptr and friends" makes shared_ptr, weak_ptr,
+           make_shared and related parts constexpr (__cpp_lib_constexpr_memory >= 202506L). Memory must still be freed before
+           the evaluation ends.
+        -- Interview summary: unique_ptr is constexpr in C++23, shared_ptr/weak_ptr only in C++26.
+        -- (Example: 22_6_std_shared_ptr/3_shared_ptr_and_constexpr.cpp)
+
 7 — Circular dependency issues with std::shared_ptr, and std::weak_ptr
     Circular references / cyclical reference / a cycle
         -- It is a series of references where each object references the next, and the last object references back to the first, causing a referential loop.
@@ -339,6 +409,7 @@
             -- If the reference count is zero, then the resource has been destroyed.
         -- The easiest way to test whether a std::weak_ptr is valid is to use the expired() member function, which returns 
             -- true if the std::weak_ptr is pointing to an invalid object, and false otherwise.
-        -- Note that if a std::weak_ptr is expired, then we shouldn’t call lock() on it, because the object being pointed to has already been destroyed.
-           so there is no object to share. If you do call lock() on an expired std::weak_ptr, it will return a std::shared_ptr to nullptr.
+        -- Calling lock() on an expired std::weak_ptr is safe: it returns an empty (null) std::shared_ptr. So the usual pattern
+           is "if (auto sp{ wp.lock() }) { use sp }". Checking expired() and then calling lock() is a race in multithreaded code
+           (another thread can destroy the object between the two calls); expired() alone is fine for a quick status check.
         

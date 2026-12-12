@@ -124,8 +124,19 @@ Derived d;
 
 The derived class often references, manipulates, and relies upon variables and member functions inherited from the base class, but the base class knows nothing about the derived class. Instantiating the base class first ensures all base members and invariants are **fully initialized and ready for use** by the time the derived constructor body executes.
 
+### Order of Construction at Compile Time (`constexpr`)
+
+The order is the same during constant evaluation. With `constexpr` constructors (C++11/14) and `constexpr` destructors (C++20) that log into an array, `static_assert` proves it:
+
+```cpp
+constexpr Log g_log{ runChain() };   // creates and destroys a C (C : B : A)
+static_assert(g_log.events[0] == 'A' && g_log.events[2] == 'C');   // base first
+static_assert(g_log.events[3] == 'c' && g_log.events[5] == 'a');   // reverse order
+```
+
 ### 📁 Code Examples for Section 3
 - [`24_1_Order_of_construction_of_derived_classes/1_order_of_constructors.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/24_Inheritance/24_1_Order_of_construction_of_derived_classes/1_order_of_constructors.cpp): Demonstrates the step-by-step phased execution order of base and derived constructors.
+- [`24_1_Order_of_construction_of_derived_classes/2_constexpr_order_of_construction.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/24_Inheritance/24_1_Order_of_construction_of_derived_classes/2_constexpr_order_of_construction.cpp): Proves construction (base first) and destruction (reverse) order of an inheritance chain with `static_assert`, using `constexpr` constructors and C++20 `constexpr` destructors.
 
 ---
 
@@ -225,52 +236,93 @@ public:
 - Default, copy, and move constructors are not inherited; they are generated or handled according to standard class rules.
 - If Derived defines a custom constructor with the exact same signature as a Base constructor, the Derived version takes precedence.
 
+### `constexpr` Constructors in Derived Classes
+
+- A derived `constexpr` constructor calls its base constructor in the member initializer list, as usual. That base constructor must be `constexpr` too, and every base must be a literal type, or no `constexpr` object can be made.
+  - **C++20 and earlier:** a `constexpr` constructor calling a non-`constexpr` base constructor is an error at its definition (*"call to non-constexpr function"*).
+  - **C++23** (P2448): the definition is allowed, but a `constexpr` object still cannot be created with it.
+- Inherited constructors (`using Base::Base;`) keep the base constructor's `constexpr` and `explicit` properties. Derived members get their default member initializers.
+
+#### Aggregates with Base Classes (C++17)
+
+A class with public, non-virtual bases and no user-declared constructors or virtual functions is still an **aggregate**. The base is initialized first:
+
+```cpp
+struct Point2D { int x{}; int y{}; };
+struct Point3D : Point2D { int z{}; };
+
+constexpr Point3D p1{ { 1, 2 }, 3 };   // base, then own members
+constexpr Point3D p2{ 1, 2, 3 };       // brace elision
+constexpr Point3D p3{ .z = 3 };        // C++20 designated: own members only, base value-initialized
+// constexpr Point3D bad{ .x = 1, .z = 3 };   // error: "has no non-static data member named 'x'"
+```
+
 ### 📁 Code Examples for Section 4
 - [`24_2_Constructors_n_initialization_of_derived_classes/1_initialization_of_classes_in_inheritance.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/24_Inheritance/24_2_Constructors_n_initialization_of_derived_classes/1_initialization_of_classes_in_inheritance.cpp): Demonstrates initializing base class members by explicitly invoking base constructors in the derived member initializer list.
 - [`24_2_Constructors_n_initialization_of_derived_classes/2_inheritance_chain.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/24_Inheritance/24_2_Constructors_n_initialization_of_derived_classes/2_inheritance_chain.cpp): Demonstrates multi-level constructor cascading across an inheritance chain and verifies destruction order.
 - [`24_2_Constructors_n_initialization_of_derived_classes/3_inheriting_constructors.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/24_Inheritance/24_2_Constructors_n_initialization_of_derived_classes/3_inheriting_constructors.cpp): Demonstrates C++11 inheriting constructors using `using Base::Base;`, eliminating boilerplate forwarding constructors.
+- [`24_2_Constructors_n_initialization_of_derived_classes/4_constexpr_derived_constructors.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/24_Inheritance/24_2_Constructors_n_initialization_of_derived_classes/4_constexpr_derived_constructors.cpp): `constexpr` constructors through an inheritance chain, `constexpr` inherited constructors, C++17 aggregates with a base class and the designated-initializer limit, and the errors for a non-`constexpr` base constructor.
 
 ---
 
 ## 5 — Inheritance and Access Specifiers
 
-Access specifiers determine how members are accessed from within the class hierarchy and by external callers.
+Private members can only be accessed by member functions of the same class or friends. This means derived classes **cannot access private members of the base class directly**.
 
 ### The `protected` Access Specifier
+The `protected` access specifier allows the members declared under it to be accessed by:
+- The **class’s own member functions**.
+- Its **friends**.
+- Its **derived classes**.
 
-The `protected` access specifier provides an intermediate access tier:
-- Accessible by the **class's own member functions**.
-- Accessible by the class's **friends**.
-- Accessible by **derived classes**.
-- **Inaccessible** to external callers / public scope.
+However, protected members are **not accessible from outside the class** (e.g. from `main()` or non-member functions).
+
+### When Should You Use the `protected` Access Specifier?
+In general, it’s better to make your members private if you can, and only use `protected` when derived classes are planned and the cost to build and maintain an interface to those private members is too high.
 
 > [!TIP]
 > **Favor private members over protected members**. Private members ensure strict encapsulation. When members are protected, any derived class can directly mutate base state, increasing coupling and making future modifications to base class internals much harder to maintain.
 
-### Public, Protected, and Private Inheritance Modes
+### Different Kinds of Inheritance, and Their Impact on Access
+When members are inherited, the access specifier for an inherited member may be changed (in the derived class only) depending on the type of inheritance used. Put another way, members that were public or protected in the base class may change access specifiers in the derived class.
 
-When inheriting from a base class, the inheritance access specifier determines the visibility of inherited members in the derived class:
+If we do not choose an inheritance type, **C++ defaults to private inheritance** for classes (`class Derived : Base`), and **public inheritance** for structs.
+
+#### Fundamental Rules of Inheritance Access:
+Keep in mind the following three rules as we analyze inheritance modes:
+1. **A class can always access its own (non-inherited) members**.
+2. **The public accesses members of a class based on the access specifiers of the class it is accessing**.
+3. **A derived class accesses inherited members based on the access specifier inherited from the parent class**. This varies depending on the access specifier and type of inheritance used.
 
 ```cpp
-class Derived1 : public Base    { /* ... */ };
-class Derived2 : protected Base { /* ... */ };
-class Derived3 : private Base   { /* ... */ };
+class Derived1 : public Base    { /* ... */ }; // Public inheritance
+class Derived2 : protected Base { /* ... */ }; // Protected inheritance
+class Derived3 : private Base   { /* ... */ }; // Private inheritance
 ```
 
-- If no inheritance specifier is provided, **C++ defaults to private inheritance** for classes (`class Derived : Base`), and **public inheritance** for structs.
+### Access Level Transformation Matrix
 
-#### Access Level Transformation Matrix
-
-| Access in Base Class | Inherited Publicly (`public Base`) | Inherited Privately (`private Base`) | Inherited Protectedly (`protected Base`) |
+| Access Specifier in Base Class | Inherited Publicly (`public Base`) | Inherited Privately (`private Base`) | Inherited Protectedly (`protected Base`) |
 |---|:---:|:---:|:---:|
 | **Public** | **Public** | **Private** | **Protected** |
 | **Protected** | **Protected** | **Private** | **Protected** |
 | **Private** | *Inaccessible* | *Inaccessible* | *Inaccessible* |
 
-### Summary of Inheritance Types
-- **Public Inheritance**: Used in 99% of object-oriented designs. Represents an authentic "is-a" relationship. Inherited public members remain public.
-- **Private Inheritance**: Used for internal implementation details ("implemented-in-terms-of"). All inherited members become private to the derived class.
-- **Protected Inheritance**: Extremely rare; makes inherited public and protected members protected in the derived class.
+### Detailed Breakdown of Inheritance Modes
+1. **Public Inheritance**:
+   - When you inherit a base class publicly, inherited public members stay public, and inherited protected members stay protected. Inherited private members, which were inaccessible because they were private in the base class, stay inaccessible.
+   - Represents an authentic "is-a" relationship.
+   - **Best Practice**: Use public inheritance unless you have a specific, documented reason to do otherwise.
+2. **Protected Inheritance**:
+   - Protected inheritance is the least common method of inheritance. It is almost never used, except in very particular cases.
+   - With protected inheritance, public and protected members become protected in the derived class, and private members stay inaccessible.
+3. **Private Inheritance**:
+   - With private inheritance, all members from the base class are inherited as private. Protected and public members become private, and private members stay inaccessible.
+   - Useful when the derived class has no obvious "is-a" relationship to the base class, but uses the base class internally for implementation ("implemented-in-terms-of"). In such cases, we do not want the public interface of the base class exposed through derived objects.
+
+### Final Summary
+- **First**: A class (and friends) can always access its own non-inherited members. The access specifiers only affect whether outsiders and derived classes can access those members.
+- **Second**: When derived classes inherit members, those members may change access specifiers in the derived class. This does not affect the derived class's own (non-inherited) members (which have their own access specifiers). It only affects whether outsiders and classes derived from the derived class can access those inherited members.
 
 ### 📁 Code Examples for Section 5
 - [`24_3_Inheritance_n_access_specifiers/1_public_inheritance.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/24_Inheritance/24_3_Inheritance_n_access_specifiers/1_public_inheritance.cpp): Demonstrates access levels under public inheritance.
@@ -403,6 +455,19 @@ public:
 };
 ```
 
+### Proving Lookup Rules with `constexpr`
+
+Name lookup, hiding and overload resolution happen at compile time, so `constexpr` functions that return "which function ran" let `static_assert` document them:
+
+```cpp
+static_assert(Hiding{}.print(5) == 3);         // Derived::print(double) hides Base::print(int)
+static_assert(Hiding{}.Base::print(5) == 1);   // qualified call finds the base overload
+static_assert(Unhiding{}.print(5) == 1);       // using Base::print; brings it back
+static_assert(describe(Extending{}) == 101);   // base friend reached via static_cast<const Base&>
+```
+
+- A derived `= delete` function or a member made private with a using-declaration ([Section 8](#8--hiding-inherited-functionality)) is rejected at compile time, but the base version is still reachable through `Base::` or a `Base&`.
+
 ### 📁 Code Examples for Section 7
 - [`24_4_Calling_inherited_functions_n_overriding_behavior/1_calling_base_class_function.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/24_Inheritance/24_4_Calling_inherited_functions_n_overriding_behavior/1_calling_base_class_function.cpp): Demonstrates directly invoking inherited base member functions on derived objects.
 - [`24_4_Calling_inherited_functions_n_overriding_behavior/2_calling_base_class_function.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/24_Inheritance/24_4_Calling_inherited_functions_n_overriding_behavior/2_calling_base_class_function.cpp): Demonstrates redefining a member function in a derived class.
@@ -411,6 +476,7 @@ public:
 - [`24_4_Calling_inherited_functions_n_overriding_behavior/5_overload_resolution_in_derived.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/24_Inheritance/24_4_Calling_inherited_functions_n_overriding_behavior/5_overload_resolution_in_derived.cpp): Illustrates how derived class functions hide base class overloads during name lookup.
 - [`24_4_Calling_inherited_functions_n_overriding_behavior/6_overload_resolution_in_derived.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/24_Inheritance/24_4_Calling_inherited_functions_n_overriding_behavior/6_overload_resolution_in_derived.cpp): Explores compiler resolution choices when base and derived share function names.
 - [`24_4_Calling_inherited_functions_n_overriding_behavior/7_overload_resolution_in_derived.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/24_Inheritance/24_4_Calling_inherited_functions_n_overriding_behavior/7_overload_resolution_in_derived.cpp): Demonstrates bringing hidden base overloads back into scope using `using Base::function;`.
+- [`24_4_Calling_inherited_functions_n_overriding_behavior/8_constexpr_name_hiding_and_base_calls.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/24_Inheritance/24_4_Calling_inherited_functions_n_overriding_behavior/8_constexpr_name_hiding_and_base_calls.cpp): Name hiding, `using Base::print`, `Base::` calls, base friends via upcast, deleted and access-changed members, all checked with `static_assert`.
 
 ---
 
@@ -573,6 +639,15 @@ In a standard diamond hierarchy, the bottom class receives **two separate copies
 > - Standard library implementations (such as `std::iostream`, which multiply inherits from `std::istream` and `std::ostream`).
 > - Lightweight mixin utility classes.
 
+### Multiple Inheritance, Mixins, and `constexpr`
+
+- Non-virtual multiple inheritance works in `constexpr`. Bases are constructed in declaration order, and converting a `Derived*` to its second base adjusts the pointer; the round trip with `static_cast` can be checked by `static_assert`.
+- Ambiguous names are still compile errors; qualify them (`d.Left::id()`).
+- CRTP mixins use `static_cast<const Derived&>(*this)`, which is a constant expression, so mixin code can be `constexpr`.
+- **Empty base optimization (EBO):** an empty base (such as a stateless mixin) takes no space, so `static_assert(sizeof(Price) == sizeof(int))` holds. C++20 `[[no_unique_address]]` does the same for an empty **member**.
+- Virtual inheritance blocks `constexpr` constructors up to C++23 (C++26 P3533 lifts it): [Chapter 25](../25_Virtual_Functions/Readme.md).
+
 ### 📁 Code Examples for Section 9
 - [`24_6_Multiple_inheritance/1_multiple_inheritance.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/24_Inheritance/24_6_Multiple_inheritance/1_multiple_inheritance.cpp): Demonstrates basic syntax for multiple inheritance and constructor invocation order.
 - [`24_6_Multiple_inheritance/2_multiple_inheritance_ambiguity.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/24_Inheritance/24_6_Multiple_inheritance/2_multiple_inheritance_ambiguity.cpp): Demonstrates resolving member function naming collisions between multiple base classes using explicit scope resolution.
+- [`24_6_Multiple_inheritance/3_constexpr_multiple_inheritance_and_mixins.cpp`](file:///home/prashanth/Learnings/learncpp/OOPs/24_Inheritance/24_6_Multiple_inheritance/3_constexpr_multiple_inheritance_and_mixins.cpp): `constexpr` multiple inheritance with pointer adjustment, ambiguity, CRTP mixins, empty base optimization and C++20 `[[no_unique_address]]`.

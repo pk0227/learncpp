@@ -91,6 +91,14 @@
         🚀 Constexpr Lambdas (C++17):
             - Implicitly constexpr if requirements met.
             - Can be used in compile-time contexts (static_assert).
+            - Explicit: [](int x) constexpr { ... } documents intent (error only when used
+              in a constant expression if the body can never be constant-evaluated).
+            - Captures usable at compile-time if their values are constant expressions.
+            - C++14: lambdas could never be used in constant expressions.
+        🚀 Consteval Lambdas (C++20):
+            - [](int x) consteval { return 2 * x; } → every call must be compile-time.
+        🚀 Specifier order: [captures](params) mutable constexpr/consteval noexcept -> ret { body }
+            (details + examples: F_Constexpr_functions, Section 6)
 
         🚀 Template Syntax (C++20):
             - Explicit template parameters for better type control.

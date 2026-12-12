@@ -17,7 +17,9 @@ public:
 
 int main()
 {
-    constexpr Pair p { 5, 6 };       // compile error: p is not a literal type
+    constexpr Pair p { 5, 6 };       // OK: the constexpr constructor makes Pair a literal type.
+                                     // Remove constexpr from the constructor and this line fails:
+                                     // "the type 'const Pair' of 'constexpr' variable 'p' is not literal"
     std::cout << p.greater() << '\n';
 
     constexpr int g { p.greater() };

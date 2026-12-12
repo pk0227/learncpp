@@ -218,6 +218,13 @@
 
         noexcept Operator:
             constexpr bool b = noexcept(func());  // true/false at compile-time
+            • Looks only at declarations (not bodies); operand NOT evaluated.
+            • constexpr ≠ noexcept: noexcept(constexprFn()) is false unless declared noexcept.
+            • Enforce: static_assert(std::is_nothrow_move_constructible_v<T>).
+        Exceptions & constexpr:
+            • Unevaluated throw OK; evaluated throw at compile-time → compile error (validation idiom).
+            • try/catch in constexpr: C++20; throw+catch during constant evaluation: C++26 (not GCC 14).
+            • consteval ctor + throw → compile-time validated values (std::format technique).
 
         Exception Safety Guarantees:
             No guarantee: Anything can happen.

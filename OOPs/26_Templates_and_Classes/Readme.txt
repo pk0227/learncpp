@@ -48,8 +48,21 @@
             -- A pointer or reference to a class member function
             -- std::nullptr_t
             -- A floating point type (since C++20)
+        Precise notes on this list (full rules and examples: Chapter 11, Section 11.6):
+            -- "pointer or reference to a class member function" is really "a pointer to MEMBER" (data or function);
+               there are no references to members.
+            -- pointers/references may point to any object or function with STATIC storage duration, not only class objects.
+            -- C++20 adds structural class types (all members public and not mutable), e.g. template <Dims D> struct Grid.
+            -- C++17 allows auto non-type parameters: template <typename T, auto N> struct Buffer.
     
     -- The non-type template type parameters must be constexpr. Otherwise, compiler will issue an error.
+       Precisely: the template ARGUMENTS must be constant expressions (a runtime variable gives "the value of 'n' is not usable
+       in a constant expression"), and no narrowing is applied (StaticArray<int, 300> for an unsigned char parameter gives
+       "narrowing conversion of '300'"). Inside the template, the PARAMETER is a constant: it can size member arrays, appear
+       in static_assert(Size > 0, "..."), and initialize static constexpr members.
+    -- Member functions of class templates can be constexpr, so objects of class templates can be created and used at
+       compile-time (Chapter 14, Section 15). Before C++23, a constexpr member that cannot be constexpr for some T is silently
+       non-constexpr for that T.
 
     Template default arguments
         -- Both template type parameters and non-type parameters can be given default values.
@@ -64,6 +77,8 @@
                FixedBuffer<double> b2;     // T = double, size = 10 (default)
                FixedBuffer<> b3;           // T = int (default), size = 10 (default)
         -- Note: If all template parameters have default values, an empty set of angle brackets (<>) must still be provided (unless CTAD applies).
+           Example: FixedBuffer<> b3; works in every standard; since C++17, FixedBuffer b3; also works because CTAD uses the
+           default template arguments (C++14: "missing template arguments before 'b3'").
 
     Class Template Argument Deduction (CTAD) and Deduction Guides (C++17)
         -- In C++17 and newer, the compiler can automatically deduce template type arguments for class templates from constructor arguments:
@@ -104,6 +119,8 @@
                
                Also, full specializations are not implicitly inline,
                so if you define one in a header file, make sure you inline it to avoid ODR violations.
+               A CONSTEXPR full specialization is implicitly inline (constexpr implies inline), so it is header-safe as written:
+                   template <> constexpr double zero<double>() { return 0.0; }
         -- Just like normal functions, function template specializations can be deleted (using = delete).
            Any function calls that resolve to the specialization will produce a compilation error.
         -- We should avoid function template specializations in favor of non-template functions whenever possible.
@@ -214,4 +231,11 @@
                T m_value{};
                // ...
            };
-        -- Any attempt to instantiate Storage<int*> or Storage<nullptr_t> will immediately fail compilation with a clear, readable error message.
+        -- Any attempt to instantiate Storage<int*> or Storage<nullptr_t> will immediately fail compilation with a clear, readable error message.
+        -- Compile-time alternatives:
+           -- C++20 requires-clause: template <typename T> requires (!std::is_pointer_v<T>) class Storage { ... };
+              The type is rejected at the point of use ("template constraint failure").
+           -- if constexpr (C++17) inside ONE template can replace a small specialization when only a few lines differ;
+              keep a specialization when the whole class layout differs (e.g. Storage8<bool>). (F_Constexpr_functions, Section 5.)
+           -- Specializations can expose static constexpr members, which makes them compile-time type traits:
+                  template <typename T> struct Kind<T*> { static constexpr bool isPointer{ true }; };

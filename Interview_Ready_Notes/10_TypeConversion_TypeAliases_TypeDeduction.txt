@@ -40,15 +40,20 @@
         | Conversion                  | Risk                    | Allowed with constexpr? |
         +-----------------------------+-------------------------+-------------------------+
         | Int ← Float                 | Fractional part lost    | ❌                      |
-        | Float ← Double              | Precision loss          | ✅ if value fits        |
+        | Float ← Double              | Precision loss          | ✅ if within RANGE      |
         | Float ← Int                 | Large int may round     | ✅ if exactly fits      |
         | Smaller Int / Sign Change   | Overflow/reinterpret    | ✅ if value fits        |
         +-----------------------------+-------------------------+-------------------------+
 
         🛡️ Brace Initialization `{}`:
             • Disallows narrowing conversions (compile-time check).
-            • Only checks constexpr values at compile-time.
-            • Runtime variables: No compile-time check (may warn).
+            • Constant sources (literal, constexpr, enumerator, const int with constant init):
+              allowed if the value fits (double→float: range only; int→float: exact value).
+            • float→int ALWAYS narrowing, even for constants.
+            • Runtime sources: ALWAYS ill-formed per standard; GCC only WARNS
+              → compile with -Werror=narrowing.
+            • Pointer → bool is narrowing (C++20).
+            • `int x = 3.14;` (copy-init) has NO narrowing check: silently 3.
 
         ✅ Best Practice:
             • Avoid narrowing conversions.
@@ -125,6 +130,11 @@
             • auto DROPS const from deduced type.
             • Must explicitly add: `const auto x{5};`
             • constexpr variables are implicitly const (also dropped).
+            • constexpr is never deduced (not part of type): constexpr auto → const T;
+              decltype(auto) keeps const but is not constexpr.
+        🔧 Casts in constant expressions: static_cast/C-style/const_cast (no const-object
+           modification)/dynamic_cast (C++20) OK; reinterpret_cast NEVER.
+           std::bit_cast (C++20): constexpr-safe type punning, same size only.
 
         📝 String Literals:
             auto s{"hello"};    // const char*

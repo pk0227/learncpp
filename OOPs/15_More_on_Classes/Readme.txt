@@ -16,6 +16,7 @@
             --  The primary reason to do this is to allow member functions to be “chained” together, so several member functions can be called on the same object in a single expression! This is called function chaining.
             --  Returning *this by value in method chaining is generally discouraged because it may create unnecessary object copies—especially in older C++ versions or when copy elision is disabled—whereas returning *this by reference (or returning this as a pointer) avoids copying and is the recommended, efficient, and idiomatic approach.
             --  If returning this as a pointer is used, Because this always points to the implicit object, we don’t need to check whether it is a null pointer before dereferencing it.
+            --  Calling a member function on a null pointer (e.g., ptr->func() where ptr is nullptr) is STRICTLY UNDEFINED BEHAVIOR. 'this' can never legally be nullptr in valid C++, and compilers are permitted to optimize away any 'if (this == nullptr)' checks.
         
         Resetting a class back to default state
             -- Constructors are only for initialization of new objects, and should not be called directly. Doing so will result in unexpected behavior.
@@ -129,6 +130,20 @@
     -- the std::exit() function, can be used to terminate your program immediately. When the program is terminated immediately, the program just ends. Local variables are not destroyed first, and because of this, no destructors will be called. Be wary if you’re relying on your destructors to do necessary cleanup work in such a case.
     -- Unhandled exceptions will also cause the program to terminate, and may not unwind the stack before doing so. If stack unwinding does not happen, destructors will not be called prior to the termination of the program.
 
+    Constexpr destructors (since C++20)
+    -- In C++20, destructors can be declared constexpr. This enables objects of classes with non-trivial user-declared destructors to be constructed and destroyed in constant expressions (compile-time evaluation).
+    -- If a class object is created in a constexpr context, its destructor must also be constexpr and all member/base destructors must be constexpr.
+    -- A compiler-generated (or "= default") destructor is constexpr automatically when every member and base destructor is
+       constexpr. Only user-written destructors need the keyword.
+    -- This is RAII at compile-time: a class can allocate with new in its constexpr constructor and delete[] in its constexpr
+       destructor, and the memory is freed before the evaluation ends (transient allocation, F_Constexpr_functions Section 8).
+       std::vector, std::string (C++20) and std::unique_ptr (C++23) work inside constexpr functions for exactly this reason.
+    -- A class with a VIRTUAL base class cannot have a constexpr destructor (GCC 14: "has virtual base classes";
+       g++ 11 misses this error).
+    -- C++23 allows DECLARING a constexpr destructor even if a member's destructor is not constexpr, but constant evaluation
+       of such an object still fails (g++ 11 rejects the declaration itself).
+    -- (Literal-type rules for classes: Chapter 14, Section 15.)
+
 5. Class templates with member functions
     Type template parameters in member functions
         -- Type template parameters defined as part of a class template parameter declaration can be used both as the type of data members and as the type of member function parameters.
@@ -177,6 +192,17 @@
             -- Make your static members inline or constexpr so they can be initialized inside the class definition.
             -- Only static members may use type deduction (auto and CTAD)
             -- Non-static members may not use auto or CTAD.
+            -- static const works in-class only for INTEGRAL and ENUM types. Any other literal type (double, arrays,
+               std::string_view, constexpr classes) needs static constexpr:
+                   static const double d{ 1.5 };       // ERROR: 'constexpr' needed for in-class initialization
+                   static constexpr double d{ 1.5 };   // OK
+            -- Before C++17, a static constexpr member that was ODR-USED (its address taken, or bound to a reference, e.g.
+               passed to std::max(const T&, const T&)) also needed an out-of-class definition in one .cpp file:
+                   constexpr int Limits::max;          // without it: "undefined reference to `Limits::max'" (C++14)
+               Since C++17 static constexpr members are implicitly inline, so that definition is redundant and deprecated
+               (-Wdeprecated: "redundant redeclaration of 'constexpr' static data member").
+            -- A static constexpr member of the class's own type is not possible inside the class (incomplete type): see
+               Chapter 14, Section 15 for the inline constexpr workaround.
 
         The Static Initialization Order Fiasco
             -- In C++, static variables within a single translation unit are initialized in order of definition.
@@ -188,6 +214,11 @@
                    static Something s_instance{}; // C++11 guarantees thread-safe initialization on first call
                    return s_instance;
                } 
+            -- C++20 alternative when the value CAN be computed at compile-time: static constinit (or static constexpr if it
+               never changes). The member is then initialized before any dynamic initialization runs, so other files can
+               safely read it during startup:
+                   static constinit inline int s_requests{ 0 };   // compile-time init, still mutable
+               (constinit in detail: F_Constexpr_functions, Section 3.)
 
 7.  Static member functions
         -- Just as static member variables belong to the class rather than to objects of the class, static member functions also belong to the class rather than to any object.
@@ -224,7 +255,8 @@
 8. Friend non-member functions
     -- In C++, a friend is a class or function (member or non-member) that has been granted full access to the private and protected members of another class. In this way, a class can selectively give other classes or functions full access to their members without impacting anything else.
     -- The friend declaration is not affected by access controls, so it does not matter where within the class body it is placed.
-    -- Defining a friend non-member inside a class.
+    -- Defining a friend non-member inside a class (The "Hidden Friend" Idiom):
+       When a friend function is defined inside a class definition, it is not placed into the enclosing namespace for ordinary unqualified name lookup. Instead, it is a "hidden friend" that can ONLY be found via Argument-Dependent Lookup (ADL). This prevents namespace pollution, avoids unintended implicit conversions, and accelerates compiler lookup times.
     -- There were times we might prefer to use a non-member function over a member function.
 
     Multiple friends
